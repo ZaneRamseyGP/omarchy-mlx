@@ -523,6 +523,8 @@ python3 "$ROOT/scripts/patch-mlx-lm-qwen4-hc-mix.py" "$VENV"
 # one fused dispatch through mx.fast.moe_shared_residual, bit-identical to the
 # composed ops. Kill switch MLX_OMARCHY_MOE_COMBINE=0.
 python3 "$ROOT/scripts/patch-mlx-lm-qwen4-moe-combine.py" "$VENV"
+# Qwen4 DeltaNet: opt-in BF16 decode conv, SiLU and carry update in one dispatch.
+python3 "$ROOT/scripts/patch-mlx-lm-qwen4-gdn-conv.py" "$VENV"
 # Qwen4-35B looped-core sidecar (qwen4_exp/model.py + new loop.py): a model
 # directory bundling loop_adapter_mlx.json + loop_adapter_mlx.safetensors
 # (mlx_serve_looped_qwen4_exp_v1) replays its middle-layer core for extra
