@@ -458,6 +458,7 @@ class PatchFetchTests(unittest.TestCase):
                 "mlx-lm-sealkv.patch",
                 "mlx-lm-sealkv-prokv.patch",
                 "mlx-lm-batch-kv-compress.patch",
+                "mlx-lm-qwen4-batch-kv.patch",
             }
             self.assertEqual(needed - fetched - only_032, set())
             # The 0.32 series directory ships beside the flat one (issue #217):
@@ -478,6 +479,10 @@ class PatchFetchTests(unittest.TestCase):
             # mlx-lm 0.32; a piped install must fetch both source assets.
             for module in ("ling33.py", "ling33_csa.py", "ling33-csa-license.txt"):
                 self.assertTrue((prefix / "omarchy_mlx" / module).is_file(), module)
+            # The 0.32 patch must carry its Python module: release prefixes
+            # download patch and script assets, not the omarchy_mlx tree.
+            qwen4_patch = prefix / "patches" / "mlx-lm-0.32" / "mlx-lm-qwen4-batch-kv.patch"
+            self.assertIn("+++ b/mlx_lm/models/_omarchy_qwen4_batch_kv.py", qwen4_patch.read_text())
 
 
 if __name__ == "__main__":
