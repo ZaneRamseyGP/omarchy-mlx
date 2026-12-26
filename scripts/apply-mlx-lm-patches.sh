@@ -72,6 +72,7 @@ SERIES_PATCHES=(
   mlx-lm-max-tokens-min-one.patch
   mlx-lm-server-skip-logprob-read.patch
   mlx-lm-batch-decode-history.patch
+  mlx-lm-top-logprob-readback.patch
   mlx-lm-generation-failure.patch
   mlx-lm-release-finished.patch
   mlx-lm-skip-disabled-segment-kv.patch
@@ -324,6 +325,7 @@ apply mlx-lm-max-tokens-min-one.patch
 if [[ "$SERIES" == "patches/mlx-lm-0.32" ]]; then
   apply mlx-lm-server-skip-logprob-read.patch
   apply mlx-lm-batch-decode-history.patch
+  apply mlx-lm-top-logprob-readback.patch
 else
   echo "server-skip-logprob-read: 0.32 series only; skipped on $SERIES"
 fi
