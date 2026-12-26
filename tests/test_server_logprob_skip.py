@@ -1,4 +1,4 @@
-"""Server decode loops skip the per-token logprob device read (0.32 series).
+"""Server decode loops skip the per-token logprob device read.
 
 mlx_lm/server.py builds a Response for every generated token with
 ``r.logprobs[r.token].item()``: a gather graph plus a blocking device read
@@ -12,7 +12,7 @@ flag (``batch_results[uid]`` in the batched loop, a hoisted local in
 upstream always-read.
 
 Pinned here on the REAL ResponseGenerator driven in-process on the CPU
-tiny model (no HTTP), against the pristine 0.32.0 wheel:
+tiny model (no HTTP), against the pristine pinned wheels:
 
 - generated token ids and text are equal with and without the patch;
 - no ``mx.array.item()`` call happens per token when logprobs are not
@@ -20,8 +20,7 @@ tiny model (no HTTP), against the pristine 0.32.0 wheel:
 - the read happens per token and returns the real logprob when
   ``logprobs=True`` and when ``top_logprobs > 0``;
 - the kill switch restores the read;
-- the patch applies with fuzz 0 and the apply script wires it: the 0.32
-  series applies it, the 0.31.3 series skips it and keeps upstream bytes.
+- both pinned patch series apply the read gate.
 
 Needs network (or a pip cache) for ``pip download mlx-lm==0.32.0`` /
 ``mlx-lm==0.31.3``; skips those cases when pip cannot provide the wheels,
@@ -39,7 +38,7 @@ import zipfile
 import pytest
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-PATCH = REPO / "patches" / "mlx-lm-0.32" / "mlx-lm-server-skip-logprob-read.patch"
+PATCH_NAME = "mlx-lm-server-skip-logprob-read.patch"
 APPLY = REPO / "scripts" / "apply-mlx-lm-patches.sh"
 MARKER = "MLX_OMARCHY_SERVER_LOGPROB_READ"
 TINY_MODEL = pathlib.Path("/dev/shm/w7k-tinymodel")
@@ -141,15 +140,15 @@ def _wheel(root: pathlib.Path, version: str) -> pathlib.Path:
     return site
 
 
-def _apply_mypatch(site: pathlib.Path) -> None:
+def _apply_mypatch(site: pathlib.Path, patch: pathlib.Path) -> None:
     """The patch must apply with the installer's exact fuzz=0 semantics."""
     dry = subprocess.run(["patch", "--dry-run", "--directory", str(site),
                           "--strip=1", "--forward", "--fuzz=0"],
-                         stdin=PATCH.open("rb"), capture_output=True, text=True)
+                         input=patch.read_text(), capture_output=True, text=True)
     assert dry.returncode == 0, f"fuzz-0 dry run failed:\n{dry.stdout}\n{dry.stderr}"
     r = subprocess.run(["patch", "--directory", str(site), "--strip=1",
                         "--forward", "--fuzz=0"],
-                       stdin=PATCH.open("rb"), capture_output=True, text=True)
+                       input=patch.read_text(), capture_output=True, text=True)
     assert r.returncode == 0, f"patch application failed:\n{r.stdout}\n{r.stderr}"
 
 
@@ -178,14 +177,18 @@ def _drive(tree_site: pathlib.Path, tmp_path: pathlib.Path,
     return json.loads(line[len("RESULT "):])["steady"]
 
 
-@pytest.fixture(scope="module")
-def trees(tmp_path_factory):
-    """stock: pristine 0.32.0 wheel; patched: the same tree plus this patch."""
+@pytest.fixture(scope="module", params=["0.31.3", "0.32.0"])
+def trees(request, tmp_path_factory):
     root = tmp_path_factory.mktemp("logprob-skip")
-    stock = _wheel(root / "stock", "0.32.0")
+    stock = _wheel(root / "stock", request.param)
     patched = root / "patched"
     shutil.copytree(stock, patched)
-    _apply_mypatch(patched)
+    series = REPO / "patches"
+    if request.param == "0.32.0":
+        series /= "mlx-lm-0.32"
+    else:
+        _apply_mypatch(patched, series / "mlx-lm-server-alias-key.patch")
+    _apply_mypatch(patched, series / PATCH_NAME)
     return stock, patched
 
 
@@ -251,16 +254,13 @@ class TestWiring:
         assert "applied: mlx-lm-server-skip-logprob-read.patch" in r.stdout
         assert (site / "mlx_lm" / "server.py").read_text().count(MARKER) >= 2
 
-    def test_apply_script_skips_on_0313(self, tmp_path):
+    def test_apply_script_applies_on_0313(self, tmp_path):
         site = _wheel(tmp_path / "w31", "0.31.3")
         r = _run_apply_script(tmp_path / "w31")
         detail = r.stdout[-800:] + r.stderr[-400:]
         assert r.returncode == 0, detail
-        assert "server-skip-logprob-read: 0.32 series only; skipped" in r.stdout
-        # The 0.31.3 series keeps upstream behavior: no skip flag anywhere in
-        # the served tree (its series still patches server.py for other
-        # changes, so byte identity is not the contract).
-        assert MARKER not in (site / "mlx_lm" / "server.py").read_text()
+        assert "applied: mlx-lm-server-skip-logprob-read.patch" in r.stdout
+        assert MARKER in (site / "mlx_lm" / "server.py").read_text()
 
 
 if __name__ == "__main__":
