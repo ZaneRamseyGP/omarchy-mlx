@@ -76,6 +76,7 @@ SERIES_PATCHES=(
   mlx-lm-release-finished.patch
   mlx-lm-skip-disabled-segment-kv.patch
   mlx-lm-batch-cache-export.patch
+  mlx-lm-stream-text-frames.patch
   mlx-lm-gated-delta-fast-route.patch
   mlx-lm-gated-delta-fast-route-repeat.patch
   mlx-lm-gated-delta-raw.patch
@@ -338,6 +339,9 @@ if [[ "$SERIES" == "patches" ]]; then
 fi
 # Skip row and segment snapshots when the stock server disables prompt caching.
 apply mlx-lm-batch-cache-export.patch
+# Stock SSE text frames share their request-local JSON envelope.
+cp "$ROOT/omarchy_mlx/stream_frames.py" "$SITE/mlx_lm/omarchy_stream_frames.py"
+apply mlx-lm-stream-text-frames.patch
 apply mlx-lm-gated-delta-fast-route.patch
 # GDN fast-route Hk!=Hv repeat: Qwen3.5-9B (Hk=16, Hv=32) hit the composed
 # per-token fallback without this; A/B 42 -> 317 tok/s prefill 512 on M2.
