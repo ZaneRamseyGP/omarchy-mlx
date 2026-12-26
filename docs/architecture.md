@@ -210,6 +210,14 @@ on macOS and Linux page-cache discard advice after reads and synchronized writes
 Closing the last owner releases its blocks. No attention kernel changes are
 needed to use either tier.
 
+Stock MLX-LM 0.32 filters dense batch KV by cropping shared, consumed left
+padding before gathering surviving requests. Logical RoPE positions are
+independent of the physical KV column index. With
+`MLX_OMARCHY_LIVE_PREFILL=1`, the Vulkan worker sizes each eval from its current
+batch width, next causal attention shape, and remaining allocator heap. The
+existing device fence limit bounds total submitted rows, and
+`--prefill-step-size` is an upper bound in this mode.
+
 ## Failure rules
 
 - An ANE-ineligible region stays on Vulkan.
