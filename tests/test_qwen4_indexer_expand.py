@@ -79,9 +79,10 @@ def test_indexer_expand_matches_composition(indexer, monkeypatch, size, mode):
         blocks = np.concatenate([top, np.array([[[(offset + 1) // ratio]]])], axis=-1)
         rows = (blocks[..., None] * ratio + np.arange(ratio)).reshape(1, 1, -1)
         picked = np.concatenate([picked, np.ones((1, 1, 1), dtype=bool)], axis=-1)
-        return mx.array(np.minimum(rows, kv_len - 1), dtype=mx.int32), mx.array(
-            np.repeat(picked, ratio, axis=-1) & (rows < kv_len)
-        )
+        return [
+            mx.array(np.minimum(rows, kv_len - 1), dtype=mx.int32),
+            mx.array(np.repeat(picked, ratio, axis=-1) & (rows < kv_len)),
+        ]
 
     monkeypatch.setattr(mx.fast, "indexer_expand", expand, raising=False)
     actual = model(x, cache)
@@ -89,6 +90,7 @@ def test_indexer_expand_matches_composition(indexer, monkeypatch, size, mode):
     if expected is None:
         assert actual is None
     else:
+        assert isinstance(actual, tuple)
         for got, want in zip(actual, expected, strict=True):
             assert got.dtype == want.dtype
             assert mx.array_equal(got, want).item()

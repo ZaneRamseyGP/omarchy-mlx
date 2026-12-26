@@ -317,7 +317,8 @@ class QSAIndexer(nn.Module):
                 and not self.training
                 and hasattr(mx.fast, "indexer_expand")
             ):
-                return mx.fast.indexer_expand(scores, top, offset, kv_len, r)
+                tok, valid = mx.fast.indexer_expand(scores, top, offset, kv_len, r)
+                return tok, valid
             best = mx.take_along_axis(scores, top, axis=-1)
             ids = mx.take_along_axis(cols, top, axis=-1)
 
