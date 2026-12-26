@@ -304,17 +304,18 @@ class QSAIndexer(nn.Module):
                 kb = mx.depends(kb, best)
             scores = q @ kb[:, None].astype(mx.float32).swapaxes(-1, -2)
             scores = mx.maximum(scores, 0).sum(axis=1) / math.sqrt(self.head_dim)
-            cols = mx.arange(s0, s0 + kb.shape[1])
-            if not all_visible:
-                scores = mx.where(cols < n_complete[..., None], scores, -mx.inf)
-            cols = mx.broadcast_to(cols, scores.shape)
-            if best is not None:
-                scores = mx.concatenate([best, scores], axis=-1)
-                cols = mx.concatenate([ids, cols], axis=-1)
+            if not all_visible or best is not None:
+                cols = mx.arange(s0, s0 + kb.shape[1])
+                if not all_visible:
+                    scores = mx.where(cols < n_complete[..., None], scores, -mx.inf)
+                if best is not None:
+                    cols = mx.concatenate([ids, mx.broadcast_to(cols, scores.shape)], axis=-1)
+                    scores = mx.concatenate([best, scores], axis=-1)
             top = mx.argpartition(-scores, k - 1, axis=-1)[..., :k]
             top = mx.stop_gradient(top)
+            # The first chunk starts at block zero, so its positions are IDs.
+            ids = top.astype(mx.int32) if best is None else mx.take_along_axis(cols, top, axis=-1)
             best = mx.take_along_axis(scores, top, axis=-1)
-            ids = mx.take_along_axis(cols, top, axis=-1)
 
         # The picked blocks, then each query's own partial block (the reference's
         # `tail`): its positions up to the query.
