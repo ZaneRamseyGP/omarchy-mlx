@@ -310,6 +310,14 @@ class QSAIndexer(nn.Module):
                 cols = mx.concatenate([ids, cols], axis=-1)
             top = mx.argpartition(-scores, k - 1, axis=-1)[..., :k]
             top = mx.stop_gradient(top)
+            if (
+                B == S == 1
+                and pad is None
+                and isinstance(offset, int)
+                and not self.training
+                and hasattr(mx.fast, "indexer_expand")
+            ):
+                return mx.fast.indexer_expand(scores, top, offset, kv_len, r)
             best = mx.take_along_axis(scores, top, axis=-1)
             ids = mx.take_along_axis(cols, top, axis=-1)
 
