@@ -457,7 +457,8 @@ class ExpertReader:
                 self._pread_fds[p] = os.open(p, os.O_RDONLY)
         pool = self._fallback
         assert pool is not None
-        out = list(pool.map(lambda w: os.pread(self._pread_fds[w[0]], w[2], w[1]), wants))
+        paths, offsets, sizes = zip(*wants) if wants else ((), (), ())
+        out = list(pool.map(os.pread, map(self._pread_fds.__getitem__, paths), sizes, offsets))
         for (p, off, n), b in zip(wants, out):  # the ring path raises at EOF; the fallback must match
             if len(b) != n:
                 raise OSError("short read of %d bytes at %d: got %d" % (n, off, len(b)))
