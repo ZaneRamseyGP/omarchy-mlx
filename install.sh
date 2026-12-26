@@ -711,6 +711,8 @@ install_system() {
     cp -a "$serve_src/$pkg/." "$site_dir/$pkg/"
   done
   cp "$ROOT/serve/mlx_omarchy_paths.py" "$site_dir/mlx_omarchy_paths.py"
+  mkdir -p "$site_dir/omarchy_mlx"
+  cp "$ROOT"/omarchy_mlx/{__init__,allotrope,downshift_kv,mflashkv_io}.py "$site_dir/omarchy_mlx/"
   # Stamp the serve copies so _mlxlm_server can refuse a mismatched wheel both
   # at staging time and after a later wheel-only upgrade:
   # - From a git checkout: use git HEAD (so staging a checkout against a wheel
