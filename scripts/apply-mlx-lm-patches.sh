@@ -102,6 +102,7 @@ SERIES_PATCHES=(
   mlx-lm-top-k-sparse-scatter.patch
   mlx-lm-interactive-priority.patch
   mlx-lm-cold-prefix-kv.patch
+  mlx-lm-server-rolling-decode.patch
   mlx-lm-inkling2-loop.patch
   mlx-lm-load-global-scale.patch
   mlx-lm-inkling2-mtp.patch
@@ -658,9 +659,12 @@ apply mlx-lm-server-alias-key.patch
 # For small top-k on a single vocabulary row, write only the retained logits.
 apply mlx-lm-top-k-sparse-scatter.patch
 
-# This serving option is currently scoped to the packaged 0.31.3 API.
 if [[ "$SERIES" == "patches" ]]; then
+  # Interactive priority uses the packaged 0.31.3 API.
   apply mlx-lm-interactive-priority.patch
+else
+  # Opt-in single-device 0.32 server scheduling and consumer-side detokenization.
+  apply mlx-lm-server-rolling-decode.patch
 fi
 
 # Watch Your Norms (EMNLP 2026) Eq. 4 MoE top-r rescaling for afmoe (Qwen4-35B-A3B):
