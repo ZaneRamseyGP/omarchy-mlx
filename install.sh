@@ -711,6 +711,9 @@ install_system() {
     cp -a "$serve_src/$pkg/." "$site_dir/$pkg/"
   done
   cp "$ROOT/serve/mlx_omarchy_paths.py" "$site_dir/mlx_omarchy_paths.py"
+  mkdir -p "$site_dir/omarchy_mlx"
+  cp "$ROOT"/omarchy_mlx/{__init__,prompt_cache}.py "$site_dir/omarchy_mlx/"
+
   # Stamp the serve copies so _mlxlm_server can refuse a mismatched wheel both
   # at staging time and after a later wheel-only upgrade:
   # - From a git checkout: use git HEAD (so staging a checkout against a wheel
@@ -1169,7 +1172,15 @@ note_tag_skip() { say "note: $1 not in $VERSION (added after the tag); skipped";
 curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/serve/mlx_omarchy_paths.py" \
   -o "$PREFIX/mlx_omarchy_paths.py"
 SERVE_PKG="$PREFIX/mlx_omarchy_serve"
-mkdir -p "$SERVE_PKG"
+mkdir -p "$SERVE_PKG" "$PREFIX/omarchy_mlx"
+for src in omarchy_mlx/{__init__,prompt_cache}.py; do
+  if in_tag_tree "$src"; then
+    curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/$src" -o "$PREFIX/$src"
+  else
+    rm -f "$PREFIX/$src"
+    note_tag_skip "$src"
+  fi
+done
 for serve_file in __init__.py catalog.py budget.py thermal.py warm_cache.py perf_placement.py w8a8_prefill.py export_fit_table.py __main__.py _mlxlm_server.py catalog.json; do
   if in_tag_tree "serve/mlx_omarchy_serve/$serve_file"; then
     curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/serve/mlx_omarchy_serve/$serve_file" \

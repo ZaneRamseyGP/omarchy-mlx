@@ -1556,7 +1556,7 @@ def main() -> None:
     except ImportError as exc:
         print(f"error: mlx_lm is not installed ({exc})", file=sys.stderr)
         raise SystemExit(3)
-    check_pinned(server_module)
+    version = check_pinned(server_module)
     raw_trained = os.environ.get(TRAINED_ENV, "").strip()
     trained = None
     if raw_trained:
@@ -1587,6 +1587,10 @@ def main() -> None:
     governor = install_thermal_governor(server_module)
     gate = None
     if getattr(server_module, "BatchGenerator", None) is not None and getattr(server_module, "_run_http_server", None) is not None:
+        if version in SUPPORTED_MLXLM_VERSIONS:
+            from omarchy_mlx.prompt_cache import FastPromptCache
+
+            server_module.LRUPromptCache = FastPromptCache
         gate = YieldGate()
         globals()["_ACTIVE_GATE"] = gate
         install_yield_gate(server_module, gate)
