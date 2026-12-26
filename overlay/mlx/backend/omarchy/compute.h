@@ -3385,6 +3385,7 @@ enum class ComputeKernel : uint16_t {
   SdpaDecodeSharedMergeHd64,
   ScanRowsInterleavedI32,
   ScanRowsInterleavedU32,
+  GatherQmmQ4W2R4S4BF16,
   Count,
 };
 
