@@ -3399,6 +3399,7 @@ enum class ComputeKernel : uint16_t {
   // stable.
   QmmVecQ4WordSubgroupBF16B1HcInjectEpi,
   QmmVecQ4WordSubgroupBF16R2S4W2FastB1HcInjectEpi,
+  DequantKvPagesBF16,
   Count,
 };
 
