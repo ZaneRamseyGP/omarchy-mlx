@@ -3399,6 +3399,8 @@ enum class ComputeKernel : uint16_t {
   // stable.
   QmmVecQ4WordSubgroupBF16B1HcInjectEpi,
   QmmVecQ4WordSubgroupBF16R2S4W2FastB1HcInjectEpi,
+  // Two query rows per lane; same 32-row grid as SdpaPrefillFlashBF16Hd128.
+  SdpaPrefillFlashBF16Hd128Reuse,
   Count,
 };
 
