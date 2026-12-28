@@ -61,12 +61,22 @@ The Vulkan backend owns these responsibilities:
 
 - Honeykrisp device discovery and capability checks
 - Mapped tensor allocation and [opt-in VRAM placement for inference weights](ANY-GPU.md#discrete-gpu-checkpoint-placement)
+- Hybrid weight residency under `MLX_OMARCHY_HYBRID_OFFLOAD`: card-resident weights
+  stop short of the device-local heap by a KV reserve, the remainder stays
+  host-resident, and `device_info()["device_local_weight_memory"]` reports the
+  card share so the KV context is capped to the remaining space
 - MLX streams, events, command buffers, queues, and fences
 - Copies, views, aliasing, and lifetime rules
 - SPIR-V kernels for each `eval_gpu` primitive
 - Matmul and quantized matmul kernels
 - Runtime fusion compilation and a content-addressed shader cache
 - Backend traces that name each primitive and execution device
+- Opt-in allocation-pool diagnostics (`MLX_OMARCHY_ALLOC_STATS=1`,
+  `mx.set_memory_pool_tracking(True)`, `mx.get_memory_pool_stats()`); the
+  reported hit rate is `(strict_hits + wide_hits) / (hits + misses)` and
+  `scripts/bench_decode.py --memory-pool --tokens 256` measures the decode
+  window after the first token with peak resident allocation (resident
+  weights included; prefill-only temporaries excluded)
 
 BF16 RMSNorm, scaled and gated normalization, GDN decode normalization, and RoPE normalization use the Apple-style row reduction by default when the device has 32-lane subgroup arithmetic and the row shape measured faster with it (256-wide rows at any row count; 2048-wide rows up to 64 rows). The same shape guard applies to the fused rope+norm and GDN epilogue selections, so fused and composed paths always share one reduction order. The fused rope+norm dispatch has one extra clause: at 128-wide rows up to 64 rows it selects the subgroup build on the parts of `norm_apple_128_default_part` (the gated/scaled family measured slower at that width and stays on the shared tree), so the fused and composed chains there share output bits rather than an internal order. Set `MLX_OMARCHY_NORM_APPLE=0` (or `off`, `false`, `no`) to restore the previous reduction paths; `MLX_OMARCHY_NORM_APPLE_128` overrides only the 128-wide rope clause.
 M1 Vulkan reports FP16 support but lacks native BF16, FP4, integer dot-product, and matrix-core operations.
@@ -193,6 +203,22 @@ Eligible recurrent state buffers keep stable worker-owned ANE identities across 
 The runtime rebinds per-step inputs and tears down residency after a graph, shape, or stream change.
 The partitioner runs before `mx.compile` fusion.
 It replaces selected regions with opaque `AneRegion` primitives and fuses the remaining graph for Vulkan.
+
+## Agentic KV residency
+
+`omarchy_mlx.kv_hot_cold.TieredKV` holds immutable named KV blocks in a byte-budgeted
+hot cache. A trusted namespace isolates tenants and model configurations. Pausing
+a session spills blocks with no remaining active owner; shared blocks remain
+eligible for hot residency. Lookup reloads cold blocks on demand. Recent reuse
+decays by access count, and a cold candidate only displaces a hot block if its
+score is at least as high.
+
+`MLXBlockCodec` stores dense tensors or existing affine quantization planes
+without changing their bits. The cold tier is serialized host RAM by default
+or scratch files in a caller-provided directory. The file tier uses `F_NOCACHE`
+on macOS and Linux page-cache discard advice after reads and synchronized writes.
+Closing the last owner releases its blocks. No attention kernel changes are
+needed to use either tier.
 
 ## Failure rules
 
