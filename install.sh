@@ -61,7 +61,7 @@ resolve_release() {
 fetch_patch_assets() {
   curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/scripts/apply-mlx-lm-patches.sh" \
     -o "$PREFIX/apply-mlx-lm-patches.sh"
-  mkdir -p "$PREFIX/patches" "$PREFIX/patches/mlx-lm-0.32" "$PREFIX/scripts"
+  mkdir -p "$PREFIX/patches" "$PREFIX/patches/mlx-lm-0.32" "$PREFIX/scripts" "$PREFIX/omarchy_mlx"
   local p s
   # Each patch lives at exactly one of the two paths; probing both 404s by
   # design. -s without -S keeps the probe quiet (a missing file is the
@@ -88,6 +88,11 @@ fetch_patch_assets() {
   # call, and fetching one of those fails the install on a tag that does not
   # ship it.
   for s in $(grep -oE '\$ROOT/scripts/[a-z0-9_.-]+' "$PREFIX/apply-mlx-lm-patches.sh" \
+               | sed 's|^\$ROOT/||' | sort -u); do
+    curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/$s" -o "$PREFIX/$s"
+  done
+  # Model modules copied by the installer, not imported or run during fetch.
+  for s in $(grep -oE '\$ROOT/omarchy_mlx/[a-z0-9_.-]+' "$PREFIX/apply-mlx-lm-patches.sh" \
                | sed 's|^\$ROOT/||' | sort -u); do
     curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/$s" -o "$PREFIX/$s"
   done
@@ -1165,7 +1170,7 @@ curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/serve/mlx_omarchy_p
   -o "$PREFIX/mlx_omarchy_paths.py"
 SERVE_PKG="$PREFIX/mlx_omarchy_serve"
 mkdir -p "$SERVE_PKG"
-for serve_file in __init__.py catalog.py budget.py warm_cache.py perf_placement.py w8a8_prefill.py export_fit_table.py __main__.py _mlxlm_server.py catalog.json; do
+for serve_file in __init__.py catalog.py budget.py thermal.py warm_cache.py vram_kv.py perf_placement.py w8a8_prefill.py export_fit_table.py __main__.py _mlxlm_server.py catalog.json; do
   if in_tag_tree "serve/mlx_omarchy_serve/$serve_file"; then
     curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/serve/mlx_omarchy_serve/$serve_file" \
       -o "$SERVE_PKG/$serve_file"
