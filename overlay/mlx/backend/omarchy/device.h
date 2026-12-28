@@ -159,6 +159,13 @@ struct CapabilityReport {
   bool shader_int16{false};
   bool shader_int64{false};
   bool storage_buffer_16bit_access{false};
+  // VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess and the
+  // Vulkan 1.1 variable-pointer pair: shipped m2v AOT modules declare
+  // Int8/VariablePointers capabilities and bind 8-bit storage buffers,
+  // so the route's modules are only legal where these are enabled.
+  bool storage_buffer_8bit_access{false};
+  bool variable_pointers{false};
+  bool variable_pointers_storage_buffer{false};
   // True when the device exposes VK_EXT_shader_atomic_float with the
   // shaderBufferFloat32AtomicAdd feature: measured true on llvmpipe;
   // the M1 G13G B1 Honeykrisp does not advertise the extension at all
@@ -950,13 +957,17 @@ inline int gdn_recur32_default_mode(
   return 0;
 }
 
-// Preserve G16S priority and the explicit staged path on G13G.
-// receipts/2026-12-21-g13g-recur8-r2/results.json
+// Preserve G16S priority and the explicit staged path on G13G, G13C and G14C.
+// receipts/2026-12-21-g13g-recur8-r2/results.json, receipts/2026-12-23-g14c-recur8-r2,
+// receipts/2026-12-23-g13c-recur8-r2
 inline bool gdn_recur8_r2_default(
     const std::string& device_name,
     bool staged_requested) {
   return device_name.find("G16S") != std::string::npos ||
-      (!staged_requested && device_name.find("G13G") != std::string::npos);
+      (!staged_requested &&
+       (device_name.find("G13G") != std::string::npos ||
+        device_name.find("G13C") != std::string::npos ||
+        device_name.find("G14C") != std::string::npos));
 }
 
 // GatedDeltaUpdate decode on the f32 A_log raw route (Qwen3.5-9B) with Hk != Hv: the parts whose
@@ -1009,6 +1020,32 @@ inline bool gdn_pf_wide_default(const std::string& device_name, int hk, int hv) 
   if (!gdn_bf16a_untiled_default(device_name, hk, hv)) return false;
   return hv == hk;
 }
+// Where the fused conv + delta + norm decode step for unequal head counts and a bf16 A_log
+// (GatedDeltaDecodeConvNormBF16PfGqa: Qwen3.8-9B, 27B) loads its conv taps in one burst
+// (GatedDeltaDecodeConvNormBF16PfGqaBurst). In the tap loop every value load sits behind the
+// `tap < km1` branch, so each load waits for the one before it. The burst build is bit-identical.
+// Measured on Apple M1 Max (G13C C0): kernel -20 percent at 16 and 32 heads, -15 percent at 16 and
+// 48; Qwen3.8-9B decode +1.4 percent, 24 of 24 pairs, identical tokens
+// (receipts/2026-12-23-g13c-gdn-gqa-conv-burst). Other parts are not measured and keep the loop.
+// Mode 2 adds the 32-word state walks (GatedDeltaDecodeConvNormBF16PfGqaBurstWide), also
+// bit-identical. The step runs one workgroup per value head, so the wide walks help while every
+// workgroup has a GPU core to itself and cost time once cores are shared. Measured on a 32-core
+// M1 Max against mode 1: 9.7 to 13.7 percent faster at 16, 24 and 32 value heads, 9.7 to 12.4 percent
+// slower at 40, 48 and 64 (receipts/2026-12-23-g13c-gdn-gqa-burst-wide).
+// 0 = tap loop, 1 = burst, 2 = burst and wide walks. MLX_OMARCHY_GDN_CONV_BURST=0/1/2 overrides.
+inline int gdn_conv_burst_mode(
+    const std::string& device_name, uint32_t gpu_cores, uint32_t value_heads) {
+  if (const char* env = omarchy::env_str("MLX_OMARCHY_GDN_CONV_BURST")) {
+    if (env[0] >= '0' && env[0] <= '2' && env[1] == '\0') {
+      return env[0] - '0';
+    }
+  }
+  if (device_name.find("G13C") == std::string::npos) {
+    return 0;
+  }
+  return value_heads <= gpu_cores ? 2 : 1;  // gpu_cores is 0 when the driver does not report it
+}
+
 
 // The fused GatedDelta conv + delta + gated norm op (fast::gdn_conv_delta_update with the gated norm folded in, the MLX_OMARCHY_GDN_CONV_DELTA value 2)
 // runs by default on the 13-inch (Apple M1, G13G) and the 14-inch (Apple M2 Max, G14C). The 13-inch 2B decode measured +0.51 percent (5 of 5 pairs faster,
@@ -1250,6 +1287,27 @@ inline bool qmm_swiglu_r1_default(const std::string& device_name) {
       (device_name.find("G13C") != std::string::npos || device_name.find("G13D") != std::string::npos) ||
       device_name.find("G16G") != std::string::npos ||
       device_name.find("G16S") != std::string::npos;
+}
+
+// Shape-scoped R1 admission for G13G (Apple M1): at the R2S19 shapes
+// (n % 1216 == 0, the wave-exact widths that gate the 38-col tile) the
+// plain 256-thread R1S8W2 was measured ahead — Qwen3-4B-4bit ctx2048
+// decode on jwm1, 20 interleaved ABBA pairs: +1.19% between arm
+// medians (22.41 -> 22.67 tok/s), median per-pair delta +1.49% (14/20
+// pair wins) — but the 95% CI of that median is -0.20%..+2.68% and
+// includes 0 (sign test p=0.058); identical greedy ids on all 40 legs.
+// The pre-registered 40-pair settle run never landed (both guard
+// attempts ended SETTLE-TIMEOUT, then the bench host left the
+// network), so the shape admission reverts to opt-in per the
+// pre-registered rule: this part table admits nothing by default and
+// MLX_OMARCHY_SWIGLU_R1=1 opts in at any wide shape
+// (receipts/2026-12-23-w12-g13g-swiglu-r1-4b.md). The 2026-12-12
+// device-wide retraction stands: at N=3072 G13G keeps R2S32W2Fast and
+// every other width keeps its chain. Pure.
+inline bool qmm_swiglu_r1_default_part(
+    const std::string& /*device_name*/,
+    uint32_t /*n*/) {
+  return false;
 }
 
 // 128-thread (4 subgroups, 4 cols/WG) dedicated SwiGLU
@@ -1532,6 +1590,8 @@ inline bool qmm_resnorm_d4096_p3_want(const std::string& device_name) {
 // Default ON for RADV GFX1201 (RX 9070): -5.7% swiglu kernel ticks and +2.0%
 // median 9B decode tok/s in the matched ABBA
 // (receipts/2026-12-16-vibe-rx9070-swiglu-r2s32-p2.md).
+// Falsified on G13G (13-inch Apple M1): -21.7% median 0.6B decode tok/s,
+// 0/10 interleaved pairs (receipts/2026-12-23-w12-g13g-swiglu-p2-falsify.md).
 // MLX_OMARCHY_SWIGLU_R2S32_P2=0 restores the serial tile, =1 opts any
 // device in; unset or empty takes the part default. Pure.
 inline bool qmm_swiglu_r2s32_p2_want(const std::string& device_name) {
@@ -1551,7 +1611,10 @@ inline bool qmm_swiglu_r2s32_p2_want(const std::string& device_name) {
 // in only: the 16-inch M1 Max
 // G13C ABBA measured resnorm-P2 -7.5% and swiglu-P2 neutral (double-
 // buffered loads cost more than the latency they hide on the low-register
-// tiles), so no device takes these by default. =1 opts in, =0 vetoes.
+// tiles), so no device takes these by default. G13G (13-inch M1)
+// confirmed the swiglu-P2 loss at -1.16% median Qwen3-4B decode tok/s
+// (receipts/2026-12-23-w12-g13g-swiglu-p2-falsify.md). =1 opts in,
+// =0 vetoes.
 inline bool qmm_swiglu_r2s19_p2_want(const std::string& device_name) {
   (void)device_name;
   const char* env = omarchy::env_str("MLX_OMARCHY_SWIGLU_R2S19_P2");
@@ -1744,12 +1807,17 @@ inline bool qmm_swiglu_r2s19_default_part(
 }
 
 // Dedicated-swiglu R2S19W2Fast-vs-R1 preference (BEY-05: R2S19 measured
-// +3.7% decode over R1S8W2 on 16-inch M1 Max at N=9728). Resolved before
-// the R1 arm like the R2S16 gate: an explicit MLX_OMARCHY_SWIGLU_R1
-// (anything but 0) forces R1 and suppresses R2S19, an explicit
-// MLX_OMARCHY_SWIGLU_R2S19 wins otherwise, else the
-// qmm_swiglu_r2s19_default_part table. The caller still checks
-// sw_wide_ok and the 608-lane workgroup admission. Pure.
+// +3.7% decode over R1S8W2 on 16-inch M1 Max at N=9728; on G13G the
+// R1 default is retracted to opt-in — qmm_swiglu_r1_default_part — so
+// R2S19 runs there by default). Resolved before the R1 arm like the
+// R2S16 gate: an explicit
+// MLX_OMARCHY_SWIGLU_R1 (anything but 0) forces R1 and suppresses
+// R2S19, an explicit MLX_OMARCHY_SWIGLU_R2S19 wins otherwise, then a
+// shape-scoped R1 default suppresses R2S19 unless SWIGLU_R1=0 said so
+// (the G13G part table currently admits nothing — opt-in only per the
+// pre-registered settle rule), else the qmm_swiglu_r2s19_default_part
+// table. The caller still checks sw_wide_ok and the 608-lane workgroup
+// admission. Pure.
 inline bool qmm_swiglu_r2s19_want(const std::string& device_name,
                                   uint32_t n,
                                   const char* swiglu_r1_env,
@@ -1760,6 +1828,11 @@ inline bool qmm_swiglu_r2s19_want(const std::string& device_name,
   }
   if (swiglu_r2s19_env != nullptr && swiglu_r2s19_env[0] != '\0') {
     return std::strcmp(swiglu_r2s19_env, "0") != 0;
+  }
+  if (qmm_swiglu_r1_default_part(device_name, n) &&
+      !(swiglu_r1_env != nullptr && swiglu_r1_env[0] != '\0' &&
+        std::strcmp(swiglu_r1_env, "0") == 0)) {
+    return false;
   }
   return qmm_swiglu_r2s19_default_part(device_name, n);
 }
@@ -2357,9 +2430,44 @@ inline bool vocab_tail_chunked_default(const std::string& device_name) {
   if (const char* env = omarchy::env_str("MLX_OMARCHY_VOCAB_TAIL_CHUNKED")) {
     return env[0] != '\0' && std::strcmp(env, "0") != 0;
   }
-  // No-gating default (2026-11-26): on everywhere except G13G where the
-  // chunked route measured a wash (<=0.6%).
+  // No-gating default (2026-11-26): on everywhere except G13G, which takes
+  // the bit-identical lane-split route instead (lse_lanes_default).
   return device_name.find("G13G") == std::string::npos;
+}
+
+// Narrowest row whose LogSumExp and ArgMax leave the single-workgroup
+// kernel on G13G by default. On short rows the extra dispatches cost more
+// than they save: the two routes measured 20 and 37 percent slower at 8192
+// columns, 31 and 33 percent faster at 32000
+// (receipts/2026-12-23-g13g-vocab-tail-lanes).
+inline constexpr size_t kG13GVocabTailMinRow = 32000;
+
+// Chunked ArgMax/ArgMin over a long row. The index equals the
+// single-workgroup kernel's for every input, so only speed decides: on for
+// every part, on G13G from kG13GVocabTailMinRow columns.
+// MLX_OMARCHY_VOCAB_TAIL_CHUNKED=0/1 overrides. Pure.
+inline bool argreduce_chunked_default(
+    const std::string& device_name, size_t row_length) {
+  if (omarchy::env_str("MLX_OMARCHY_VOCAB_TAIL_CHUNKED") != nullptr) {
+    return vocab_tail_chunked_default(device_name);
+  }
+  return device_name.find("G13G") == std::string::npos ||
+      row_length >= kG13GVocabTailMinRow;
+}
+
+// Lane-split LogSumExp over a long row (logsumexp_lanes.comp): the 256
+// float32 chains of the single-workgroup kernel, each in its original
+// order, spread over 8 workgroups. Bit-identical to that kernel, unlike
+// the chunked route, which re-associates the sum. Default on G13G from
+// kG13GVocabTailMinRow columns; MLX_OMARCHY_LSE_LANES=0/1 overrides on any
+// part. Pure.
+inline bool lse_lanes_default(
+    const std::string& device_name, size_t row_length) {
+  if (const char* env = omarchy::env_str("MLX_OMARCHY_LSE_LANES")) {
+    return env[0] != '\0' && std::strcmp(env, "0") != 0;
+  }
+  return device_name.find("G13G") != std::string::npos &&
+      row_length >= kG13GVocabTailMinRow;
 }
 
 // Wave scheduling (MLX_OMARCHY_WAVE_SCHED unset): the parts where the
@@ -3445,7 +3553,10 @@ inline uint32_t sdpa_split_p1kv_default(
 // against shipped split-K wins +4.67% at ctx 256 (3/3), +2.88% at ctx 512
 // (5/5), +3.12% at ctx 1024 (2/3), and +2.68% at ctx 2048 (3/3) with
 // bit-identical greedy token IDs; capped at 2304 keys to leave ctx 4096 on
-// split-K. HD=256 on G13G stays 0 until calibrated.
+// split-K. Probed from above: env-forced 8448 at a 4261-key prompt shows
+// no gain (5/8 pairs for the cap, pair median -1.97% vs split-K —
+// receipts/2026-12-23-w12-g13g-sdpa-maxkeys-4b.md). HD=256 on G13G stays
+// 0 until calibrated.
 // G14C (Apple M2 Max, 38 GPU cores, 48 MB SLC):
 //   HD=128 (Qwen3-4B 4-bit): 1-dispatch online-softmax (with G13CB4) beats
 //   split-K from ctx 512 through ctx 8192 (+11.14% at 1024, +9.55% at 2048,

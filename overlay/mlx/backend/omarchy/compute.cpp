@@ -75,6 +75,9 @@
 #include "elementwise_u32.h"
 #include "elementwise_f16.h"
 #include "elementwise_f32.h"
+#include "elementwise_hypot_bf16.h"
+#include "elementwise_hypot_f16.h"
+#include "elementwise_hypot_f32.h"
 #include "elementwise_power_bf16.h"
 #include "elementwise_power_f16.h"
 #include "elementwise_power_f32.h"
@@ -222,6 +225,15 @@
 #include "logsumexp_combine_f32.h"
 #include "logsumexp_combine_f16.h"
 #include "logsumexp_combine_bf16.h"
+#include "logsumexp_lanes_max_f32.h"
+#include "logsumexp_lanes_max_f16.h"
+#include "logsumexp_lanes_max_bf16.h"
+#include "logsumexp_lanes_sum_f32.h"
+#include "logsumexp_lanes_sum_f16.h"
+#include "logsumexp_lanes_sum_bf16.h"
+#include "logsumexp_lanes_merge_f32.h"
+#include "logsumexp_lanes_merge_f16.h"
+#include "logsumexp_lanes_merge_bf16.h"
 #include "reduce_row_f16.h"
 #include "reduce_row_f32.h"
 #include "hadamard_bf16.h"
@@ -231,6 +243,7 @@
 #include "exl3_decode_f16.h"
 #include "exl3_decode_f32.h"
 #include "exl3_gemv_mr_f32.h"
+#include "exl3_gemv_mr_kslab_f32.h"
 #include "exl3_gemv_mr_ksplit_f32.h"
 #include "exl3_gemv_mr_ksplit_reduce_f32.h"
 #include "exl3_slc_plan.h"
@@ -373,6 +386,8 @@
 #include "scan_rows_block_emit_bf16.h"
 #include "scan_rows_i32.h"
 #include "scan_rows_u32.h"
+#include "scan_rows_interleaved_i32.h"
+#include "scan_rows_interleaved_u32.h"
 #include "scan_rows_i64.h"
 #include "scan_rows_u64.h"
 #include "scan_rows_bool_sum.h"
@@ -629,6 +644,11 @@
 #include "sdpa_decode_split_p1_g4.h"
 #include "sdpa_decode_split_p1_g8.h"
 #include "sdpa_decode_split_p1_seg_g4.h"
+#include "sdpa_decode_shared_prefix.h"
+#include "sdpa_decode_private_tail_hd64_g4.h"
+#include "sdpa_decode_private_tail_hd128_g3.h"
+#include "sdpa_decode_private_tail_hd128_g4.h"
+#include "sdpa_decode_shared_merge_hd64.h"
 #include "sdpa_decode_split_p1_g1_qrope.h"
 #include "sdpa_decode_split_p1_g2_qrope.h"
 #include "sdpa_decode_split_p1_g4_qrope.h"
@@ -653,6 +673,9 @@
 #include "sdpa_decode_split_p1_hd256_g4_qrope.h"
 #include "sdpa_decode_split_p1_hd256_g4_qrope_apple.h"
 #include "sdpa_decode_split_p1_hd256_g8.h"
+#include "sdpa_decode_split_p1_hd256_g8_by4.h"
+#include "sdpa_decode_split_p1_hd256_g8_by2.h"
+#include "sdpa_decode_split_p1_hd256_g8_by1.h"
 #include "sdpa_decode_split_p1v_hd256_g4.h"
 #include "sdpa_decode_split_p2_hd256.h"
 #include "sdpa_decode_split_p1_f16_g1.h"
@@ -728,6 +751,8 @@
 #include "sdpa_vjp_odo_bf16.h"
 #include "sdpa_vjp_ds_f32.h"
 #include "sdpa_vjp_lse_f32.h"
+#include "sdpa_vjp_accum_f32.h"
+#include "sdpa_vjp_window_mask_f32.h"
 #include "sdpa_vjp_reduce_f32.h"
 #include "sdpa_vjp_reduce_f16.h"
 #include "sdpa_vjp_reduce_bf16.h"
@@ -767,8 +792,18 @@
 #include "gated_delta_decode_perrow_pfw_conv_norm_bf16.h"
 #include "gated_delta_decode_perrow_pf_conv_gqa_bf16.h"
 #include "gated_delta_decode_perrow_pf_conv_norm_gqa_bf16.h"
+#include "gated_delta_decode_perrow_pf_conv_norm_gqa_burst_bf16.h"
+#include "gated_delta_decode_perrow_pfw_conv_norm_gqa_burst_bf16.h"
 #include "gated_delta_prefill_bf16.h"
 #include "gated_delta_prefill_legacy_bf16.h"
+#include "gated_delta_product_bf16.h"
+#include "gated_delta_product_k64_bf16.h"
+#include "gated_delta_product_wy_prep_bf16.h"
+#include "gated_delta_product_wy_scan_bf16.h"
+#include "gated_delta_product_wy_out_bf16.h"
+#include "gated_delta_product_wy_prep_k64_bf16.h"
+#include "gated_delta_product_wy_scan_k64_bf16.h"
+#include "gated_delta_product_wy_out_k64_bf16.h"
 #include "gated_delta_prefill_coopmat_bf16.h"
 #include "gated_delta_prefill_coopmat_batch_bf16.h"
 #include "gated_delta_prefill_coopmat_split_prep_bf16.h"
@@ -889,6 +924,8 @@
 #include "gated_delta_decode_perrow_pf_bf16.h"
 #include "gated_delta_prefill_bf16.h"
 #include "gated_delta_prefill_legacy_bf16.h"
+#include "gated_delta_product_bf16.h"
+#include "gated_delta_product_k64_bf16.h"
 #include "qmm_fma_precise_f16.h"
 #include "matmul_fma_bf16.h"
 #include "qmm_fma_f16.h"
@@ -1459,6 +1496,9 @@
 #include "moe_reg_topk_renorm_f16.h"
 #include "geglu_bf16.h"
 #include "ergo_post_res_norm_bf16.h"
+#include "norm_add_bf16.h"
+#include "norm_add_norm_bf16.h"
+#include "rms_norm_sandwich_bf16.h"
 #include "fast_rms_norm_f16.h"
 #include "fast_rms_norm_bf16.h"
 #include "fast_rms_norm_apple_bf16.h"
@@ -1605,6 +1645,8 @@
 #include "qmm_vec_q4_word_subgroup_bf16_r2s16w2_fast_midsb_b1.h"
 #include "qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1.h"
 #include "qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1_convres_epi.h"
+#include "qmm_vec_q4_word_subgroup_bf16_b1_hc_inject_epi.h"
+#include "qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1_hc_inject_epi.h"
 #include "qmm_vec_q4_word_subgroup_bf16_r2s32w2_fast_b1.h"
 #include "qmm_prefill_fp_coopmat16_nax_f16.h"
 #include "qmm_prefill_nvfp4_coopmat16_nax_v2_m128k32_f16.h"
@@ -1647,6 +1689,10 @@
 #include "sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_heads2_rs.h"
 #include "sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_rs_tail.h"
 #include "sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_heads2_rs_tail.h"
+#include "sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_plainkv.h"
+#include "sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_tail_plainkv.h"
+#include "sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_rs_plainkv.h"
+#include "sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_rs_tail_plainkv.h"
 #include "sdpa_prefill_flash_causal_coopmat_bf16_steel.h"
 #include "sdpa_prefill_flash_causal_coopmat_bf16_steel_hd256.h"
 #include "sdpa_prefill_flash_mask_coopmat_bf16_steel_hd256.h"
@@ -1742,6 +1788,10 @@ uint32_t kernel_subgroup32_workgroup(ComputeKernel kernel) {
     case ComputeKernel::InklingRelLogitsMask2DNormBF16:
     case ComputeKernel::MoeRegTopkRenormBF16:
     case ComputeKernel::MoeRegTopkRenormF16:
+    case ComputeKernel::GatedDeltaProductWyScanBF16:
+    case ComputeKernel::GatedDeltaProductWyScanK64BF16:
+    case ComputeKernel::GatedDeltaProductWyOutBF16:
+    case ComputeKernel::GatedDeltaProductWyOutK64BF16:
       return 32u;
 
     // 64-lane workgroup (qmm_coopmat16_bf16.comp, router vec4 sg32).
@@ -1784,6 +1834,7 @@ uint32_t kernel_subgroup32_workgroup(ComputeKernel kernel) {
     // exl3_gemv_mr.comp: 256-lane workgroup (8x32-lane warps); the
     // row-quad xor-reduce and s_p staging both assume subgroupSize 32.
     case ComputeKernel::Exl3GemvMrF32:
+    case ComputeKernel::Exl3GemvMrKslabF32:
     // exl3_gemv_mr_ksplit{,_reduce}.comp: same 256-lane (8x32) workgroup.
     case ComputeKernel::Exl3GemvMrKsplitF32:
     case ComputeKernel::Exl3GemvMrKsplitReduceF32:
@@ -1798,6 +1849,8 @@ uint32_t kernel_subgroup32_workgroup(ComputeKernel kernel) {
     case ComputeKernel::QmmVecQ4WordSubgroupBF16R2S4W2Fast:
     case ComputeKernel::QmmVecQ4WordSubgroupBF16R2S4W2FastB1:
     case ComputeKernel::QmmVecQ4WordSubgroupBF16R2S4W2FastB1ConvResEpi:
+    case ComputeKernel::QmmVecQ4WordSubgroupBF16B1HcInjectEpi:
+    case ComputeKernel::QmmVecQ4WordSubgroupBF16R2S4W2FastB1HcInjectEpi:
     case ComputeKernel::QmmVecQ4WordSubgroupBatch4BF16:
     case ComputeKernel::QmmVecQ4WordSubgroupBatch4W1BF16:
     case ComputeKernel::QmmVecQ4Batch2W2S4BF16:
@@ -1824,6 +1877,8 @@ uint32_t kernel_subgroup32_workgroup(ComputeKernel kernel) {
     case ComputeKernel::QmmVecQ4SwigluBF16R1S4W2:
     case ComputeKernel::QmmVecQ4SwigluBF16R1S4W2Fast:
     case ComputeKernel::QmmVecQ4MultiToken4SubgroupBF16:
+    case ComputeKernel::GatedDeltaProductWyPrepBF16:
+    case ComputeKernel::GatedDeltaProductWyPrepK64BF16:
     case ComputeKernel::QmmVecQ4MultiToken8SubgroupBF16:
     case ComputeKernel::QmmVecQ4MultiToken16SubgroupBF16:
     case ComputeKernel::QmmVecQ4MultiToken4ResNormSubgroupBF16:
@@ -1862,10 +1917,18 @@ uint32_t kernel_subgroup32_workgroup(ComputeKernel kernel) {
     case ComputeKernel::SdpaDecodeSplitP1VBk64R4BF16Hd128Qrope:
     case ComputeKernel::SdpaDecodeSplitP1MR4BF16Hd128:
     case ComputeKernel::SdpaDecodeSplitP1SegR4BF16Hd128:
+    case ComputeKernel::SdpaDecodeSharedPrefix:
+    case ComputeKernel::SdpaDecodePrivateTailHd64R4:
+    case ComputeKernel::SdpaDecodePrivateTailHd128R3:
+    case ComputeKernel::SdpaDecodePrivateTailHd128R4:
+    case ComputeKernel::SdpaDecodeSharedMergeHd64:
     case ComputeKernel::SdpaDecodeSplitP1R1BF16Hd256:
     case ComputeKernel::SdpaDecodeSplitP1R2BF16Hd256:
     case ComputeKernel::SdpaDecodeSplitP1R4BF16Hd256:
     case ComputeKernel::SdpaDecodeSplitP1R8BF16Hd256:
+    case ComputeKernel::SdpaDecodeSplitP1R8By4BF16Hd256:
+    case ComputeKernel::SdpaDecodeSplitP1R8By2BF16Hd256:
+    case ComputeKernel::SdpaDecodeSplitP1R8By1BF16Hd256:
     case ComputeKernel::SdpaDecodeSplitP1VR4BF16Hd256:
     case ComputeKernel::SdpaDecodeSplitP1R4BF16Hd256Qrope:
     case ComputeKernel::SdpaDecodeSplitP1R4BF16Hd256QropeApple:
@@ -2058,6 +2121,14 @@ uint32_t kernel_subgroup32_workgroup(ComputeKernel kernel) {
     // int8_matmul_f32coop.comp: 128 threads = four 32-lane subgroups,
     // each owning a 32x32 quarter of the 64x64 tile.
     case ComputeKernel::Int8MatmulF32CoopOp:
+    // logsumexp_lanes.comp wide passes: 128 threads = four 32-lane
+    // subgroups; the lane map and the segment shuffles assume 32.
+    case ComputeKernel::LogSumExpLanesMaxF32:
+    case ComputeKernel::LogSumExpLanesMaxF16:
+    case ComputeKernel::LogSumExpLanesMaxBF16:
+    case ComputeKernel::LogSumExpLanesSumF32:
+    case ComputeKernel::LogSumExpLanesSumF16:
+    case ComputeKernel::LogSumExpLanesSumBF16:
       return 128u;
 
     // 256-lane workgroups (SLOTS_PER_GROUP=8, the APPLE_REDUCTION and
@@ -2668,6 +2739,12 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {elementwise_power_f16, elementwise_power_f16_size};
     case ComputeKernel::ElementwisePowerBF16:
       return {elementwise_power_bf16, elementwise_power_bf16_size};
+    case ComputeKernel::ElementwiseHypotF32:
+      return {elementwise_hypot_f32, elementwise_hypot_f32_size};
+    case ComputeKernel::ElementwiseHypotF16:
+      return {elementwise_hypot_f16, elementwise_hypot_f16_size};
+    case ComputeKernel::ElementwiseHypotBF16:
+      return {elementwise_hypot_bf16, elementwise_hypot_bf16_size};
     case ComputeKernel::ElementwiseLiteF32:
       return {elementwise_lite_f32, elementwise_lite_f32_size};
     case ComputeKernel::ElementwiseLiteF16:
@@ -2925,6 +3002,10 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {scan_rows_i32, scan_rows_i32_size};
     case ComputeKernel::ScanRowsU32:
       return {scan_rows_u32, scan_rows_u32_size};
+    case ComputeKernel::ScanRowsInterleavedI32:
+      return {scan_rows_interleaved_i32, scan_rows_interleaved_i32_size};
+    case ComputeKernel::ScanRowsInterleavedU32:
+      return {scan_rows_interleaved_u32, scan_rows_interleaved_u32_size};
     case ComputeKernel::ScanRowsI64:
       return {scan_rows_i64, scan_rows_i64_size};
     case ComputeKernel::ScanRowsU64:
@@ -3027,6 +3108,8 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {exl3_decode_bf16, exl3_decode_bf16_size};
     case ComputeKernel::Exl3GemvMrF32:
       return {exl3_gemv_mr_f32, exl3_gemv_mr_f32_size};
+    case ComputeKernel::Exl3GemvMrKslabF32:
+      return {exl3_gemv_mr_kslab_f32, exl3_gemv_mr_kslab_f32_size};
     case ComputeKernel::Exl3GemvMrKsplitF32:
       return {exl3_gemv_mr_ksplit_f32, exl3_gemv_mr_ksplit_f32_size};
     case ComputeKernel::Exl3GemvMrKsplitReduceF32:
@@ -3503,6 +3586,14 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {
           gated_delta_decode_perrow_pf_conv_norm_gqa_bf16,
           gated_delta_decode_perrow_pf_conv_norm_gqa_bf16_size};
+    case ComputeKernel::GatedDeltaDecodeConvNormBF16PfGqaBurst:
+      return {
+          gated_delta_decode_perrow_pf_conv_norm_gqa_burst_bf16,
+          gated_delta_decode_perrow_pf_conv_norm_gqa_burst_bf16_size};
+    case ComputeKernel::GatedDeltaDecodeConvNormBF16PfGqaBurstWide:
+      return {
+          gated_delta_decode_perrow_pfw_conv_norm_gqa_burst_bf16,
+          gated_delta_decode_perrow_pfw_conv_norm_gqa_burst_bf16_size};
     case ComputeKernel::GatedDeltaDecodeStateBF16:
       return {gated_delta_decode_state_bf16, gated_delta_decode_state_bf16_size};
     case ComputeKernel::GatedDeltaDecodeGqaStateBF16:
@@ -4031,6 +4122,35 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {
           gated_delta_prefill_legacy_bf16,
           gated_delta_prefill_legacy_bf16_size};
+    case ComputeKernel::GatedDeltaProductBF16:
+      return {gated_delta_product_bf16, gated_delta_product_bf16_size};
+    case ComputeKernel::GatedDeltaProductK64BF16:
+      return {
+          gated_delta_product_k64_bf16, gated_delta_product_k64_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyPrepBF16:
+      return {
+          gated_delta_product_wy_prep_bf16,
+          gated_delta_product_wy_prep_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyScanBF16:
+      return {
+          gated_delta_product_wy_scan_bf16,
+          gated_delta_product_wy_scan_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyOutBF16:
+      return {
+          gated_delta_product_wy_out_bf16,
+          gated_delta_product_wy_out_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyPrepK64BF16:
+      return {
+          gated_delta_product_wy_prep_k64_bf16,
+          gated_delta_product_wy_prep_k64_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyScanK64BF16:
+      return {
+          gated_delta_product_wy_scan_k64_bf16,
+          gated_delta_product_wy_scan_k64_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyOutK64BF16:
+      return {
+          gated_delta_product_wy_out_k64_bf16,
+          gated_delta_product_wy_out_k64_bf16_size};
     case ComputeKernel::GatedDeltaPrefillCoopmatBF16:
       return {
           gated_delta_prefill_coopmat_bf16,
@@ -4453,6 +4573,16 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
     case ComputeKernel::SdpaDecodeSplitP1SegR4BF16Hd128:
       return {
           sdpa_decode_split_p1_seg_g4, sdpa_decode_split_p1_seg_g4_size};
+    case ComputeKernel::SdpaDecodeSharedPrefix:
+      return {sdpa_decode_shared_prefix, sdpa_decode_shared_prefix_size};
+    case ComputeKernel::SdpaDecodePrivateTailHd64R4:
+      return {sdpa_decode_private_tail_hd64_g4, sdpa_decode_private_tail_hd64_g4_size};
+    case ComputeKernel::SdpaDecodePrivateTailHd128R3:
+      return {sdpa_decode_private_tail_hd128_g3, sdpa_decode_private_tail_hd128_g3_size};
+    case ComputeKernel::SdpaDecodePrivateTailHd128R4:
+      return {sdpa_decode_private_tail_hd128_g4, sdpa_decode_private_tail_hd128_g4_size};
+    case ComputeKernel::SdpaDecodeSharedMergeHd64:
+      return {sdpa_decode_shared_merge_hd64, sdpa_decode_shared_merge_hd64_size};
     case ComputeKernel::SdpaDecodeOnedispBF16Hd128:
       return {sdpa_decode_onedisp_bf16_hd128, sdpa_decode_onedisp_bf16_hd128_size};
     case ComputeKernel::SdpaDecodeSplitP1R1BF16Hd256:
@@ -4471,6 +4601,12 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
           sdpa_decode_split_p1_hd256_g4_qrope_apple_size};
     case ComputeKernel::SdpaDecodeSplitP1R8BF16Hd256:
       return {sdpa_decode_split_p1_hd256_g8, sdpa_decode_split_p1_hd256_g8_size};
+    case ComputeKernel::SdpaDecodeSplitP1R8By4BF16Hd256:
+      return {sdpa_decode_split_p1_hd256_g8_by4, sdpa_decode_split_p1_hd256_g8_by4_size};
+    case ComputeKernel::SdpaDecodeSplitP1R8By2BF16Hd256:
+      return {sdpa_decode_split_p1_hd256_g8_by2, sdpa_decode_split_p1_hd256_g8_by2_size};
+    case ComputeKernel::SdpaDecodeSplitP1R8By1BF16Hd256:
+      return {sdpa_decode_split_p1_hd256_g8_by1, sdpa_decode_split_p1_hd256_g8_by1_size};
     case ComputeKernel::SdpaDecodeSplitP2BF16Hd256:
       return {sdpa_decode_split_p2_hd256, sdpa_decode_split_p2_hd256_size};
     case ComputeKernel::SdpaDecodeSplitP1R1F16Hd128:
@@ -4529,6 +4665,10 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {sdpa_vjp_ds_f32, sdpa_vjp_ds_f32_size};
     case ComputeKernel::SdpaVjpLseF32:
       return {sdpa_vjp_lse_f32, sdpa_vjp_lse_f32_size};
+    case ComputeKernel::SdpaVjpAccumF32:
+      return {sdpa_vjp_accum_f32, sdpa_vjp_accum_f32_size};
+    case ComputeKernel::SdpaVjpWindowMaskF32:
+      return {sdpa_vjp_window_mask_f32, sdpa_vjp_window_mask_f32_size};
     case ComputeKernel::SdpaVjpReduceF32:
       return {sdpa_vjp_reduce_f32, sdpa_vjp_reduce_f32_size};
     case ComputeKernel::SdpaVjpReduceF16:
@@ -4907,6 +5047,22 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {
           sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_heads2_rs_tail,
           sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_heads2_rs_tail_size};
+    case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8PlainKv:
+      return {
+          sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_plainkv,
+          sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_plainkv_size};
+    case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8TailPlainKv:
+      return {
+          sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_tail_plainkv,
+          sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_tail_plainkv_size};
+    case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8RsPlainKv:
+      return {
+          sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_rs_plainkv,
+          sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_rs_plainkv_size};
+    case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8RsTailPlainKv:
+      return {
+          sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_rs_tail_plainkv,
+          sdpa_prefill_flash_causal_coopmat_bf16_qchunk8_rs_tail_plainkv_size};
     case ComputeKernel::SdpaCausalFlashCoopmatBF16Steel:
       return {
           sdpa_prefill_flash_causal_coopmat_bf16_steel,
@@ -5142,6 +5298,10 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
     case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8Heads2Rs:
     case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8RsTail:
     case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8Heads2RsTail:
+    case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8PlainKv:
+    case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8TailPlainKv:
+    case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8RsPlainKv:
+    case ComputeKernel::SdpaCausalFlashCoopmatBF16Qchunk8RsTailPlainKv:
     case ComputeKernel::SdpaCausalFlashCoopmatBF16Steel:
     case ComputeKernel::SdpaCausalFlashCoopmatBF16SteelHd256:
     case ComputeKernel::SdpaMaskFlashCoopmatBF16SteelHd256:
@@ -5747,6 +5907,12 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {geglu_bf16, geglu_bf16_size};
     case ComputeKernel::ErgoPostResNormBF16:
       return {ergo_post_res_norm_bf16, ergo_post_res_norm_bf16_size};
+    case ComputeKernel::NormAddBF16:
+      return {norm_add_bf16, norm_add_bf16_size};
+    case ComputeKernel::NormAddNormBF16:
+      return {norm_add_norm_bf16, norm_add_norm_bf16_size};
+    case ComputeKernel::RmsNormSandwichBF16:
+      return {rms_norm_sandwich_bf16, rms_norm_sandwich_bf16_size};
     case ComputeKernel::InklingRelMaskBF16:
       return {inkling_rel_mask_bf16, inkling_rel_mask_bf16_size};
     case ComputeKernel::InklingDynShortConvBF16:
@@ -6430,6 +6596,24 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {logsumexp_combine_f16, logsumexp_combine_f16_size};
     case ComputeKernel::LogSumExpCombineBF16:
       return {logsumexp_combine_bf16, logsumexp_combine_bf16_size};
+    case ComputeKernel::LogSumExpLanesMaxF32:
+      return {logsumexp_lanes_max_f32, logsumexp_lanes_max_f32_size};
+    case ComputeKernel::LogSumExpLanesMaxF16:
+      return {logsumexp_lanes_max_f16, logsumexp_lanes_max_f16_size};
+    case ComputeKernel::LogSumExpLanesMaxBF16:
+      return {logsumexp_lanes_max_bf16, logsumexp_lanes_max_bf16_size};
+    case ComputeKernel::LogSumExpLanesSumF32:
+      return {logsumexp_lanes_sum_f32, logsumexp_lanes_sum_f32_size};
+    case ComputeKernel::LogSumExpLanesSumF16:
+      return {logsumexp_lanes_sum_f16, logsumexp_lanes_sum_f16_size};
+    case ComputeKernel::LogSumExpLanesSumBF16:
+      return {logsumexp_lanes_sum_bf16, logsumexp_lanes_sum_bf16_size};
+    case ComputeKernel::LogSumExpLanesMergeF32:
+      return {logsumexp_lanes_merge_f32, logsumexp_lanes_merge_f32_size};
+    case ComputeKernel::LogSumExpLanesMergeF16:
+      return {logsumexp_lanes_merge_f16, logsumexp_lanes_merge_f16_size};
+    case ComputeKernel::LogSumExpLanesMergeBF16:
+      return {logsumexp_lanes_merge_bf16, logsumexp_lanes_merge_bf16_size};
     case ComputeKernel::GatherQmmWord2BF16:
       return {gather_qmm_word2_bf16, gather_qmm_word2_bf16_size};
     case ComputeKernel::GatherQmmWord2F16:
@@ -6897,6 +7081,14 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
       return {
           qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1_convres_epi,
           qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1_convres_epi_size};
+    case ComputeKernel::QmmVecQ4WordSubgroupBF16B1HcInjectEpi:
+      return {
+          qmm_vec_q4_word_subgroup_bf16_b1_hc_inject_epi,
+          qmm_vec_q4_word_subgroup_bf16_b1_hc_inject_epi_size};
+    case ComputeKernel::QmmVecQ4WordSubgroupBF16R2S4W2FastB1HcInjectEpi:
+      return {
+          qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1_hc_inject_epi,
+          qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1_hc_inject_epi_size};
     case ComputeKernel::QmmVecQ4WordSubgroupBF16R2S32W2FastB1:
       return {
           qmm_vec_q4_word_subgroup_bf16_r2s32w2_fast_b1,
@@ -7117,7 +7309,9 @@ VkPipeline ComputeRuntime::create_pipeline(ComputeKernel kernel) {
   // runs about 1.8x faster in 16-lane subgroups than in the device-wide 32-lane
   // pin (the driver picks 16 for it when unpinned). Where 16 is not legal it
   // keeps the global pin. The legacy build stays on the global pin.
-  if (kernel == ComputeKernel::GatedDeltaPrefillBF16 &&
+  if ((kernel == ComputeKernel::GatedDeltaPrefillBF16 ||
+       kernel == ComputeKernel::GatedDeltaProductBF16 ||
+       kernel == ComputeKernel::GatedDeltaProductK64BF16) &&
       subgroup_size_16_admitted_) {
     return create_pipeline(
         std::span<const uint32_t>{

@@ -17,6 +17,8 @@ namespace mlx::core::omarchy {
 
 inline constexpr uint32_t kComputeThreadsPerGroup = 256;
 inline constexpr uint32_t kMaxComputeGroupCountX = 65535;
+// Spec-minimum maxComputeWorkGroupCount[1]: same value as X, a different axis.
+inline constexpr uint32_t kMaxComputeGroupCountY = 65535;
 // Spec-minimum maxComputeWorkGroupCount[2]: same value as X, a different axis.
 inline constexpr uint32_t kMaxComputeGroupCountZ = 65535;
 inline constexpr uint32_t kFloatPowerOperation = 37;
@@ -3325,6 +3327,90 @@ enum class ComputeKernel : uint16_t {
   // ComputeKernel ids stay stable.
   IndexerScoreRowBF16,
   IndexerScoreRowF32,
+  // Lane-split LogSumExp for long rows (logsumexp_lanes.comp): bit-identical
+  // to LogSumExp*, 256 serial lanes spread over many workgroups. Appended
+  // before Count so earlier ComputeKernel ids stay stable.
+  LogSumExpLanesMaxF32,
+  LogSumExpLanesMaxF16,
+  LogSumExpLanesMaxBF16,
+  LogSumExpLanesSumF32,
+  LogSumExpLanesSumF16,
+  LogSumExpLanesSumBF16,
+  LogSumExpLanesMergeF32,
+  LogSumExpLanesMergeF16,
+  LogSumExpLanesMergeBF16,
+  // GatedDeltaDecodeConvNormBF16PfGqa with the conv taps of q, k and v loaded
+  // in one burst (gated_delta_decode_perrow_pf.comp -DGDN_CONV_BURST4), four
+  // taps only, bit-identical. Appended before Count so earlier ComputeKernel
+  // ids stay stable.
+  GatedDeltaDecodeConvNormBF16PfGqaBurst,
+  // The burst build with thirty-two state words in flight per round trip in
+  // both walks (-DGDN_PF_WIDE -DGDN_NO_STATE_TILE), bit-identical. Appended
+  // before Count so earlier ComputeKernel ids stay stable.
+  GatedDeltaDecodeConvNormBF16PfGqaBurstWide,
+  // GatedDeltaPrefillBF16 with any number of (k, v, beta) steps per query
+  // token (Gated DeltaProduct) and a rectangular state, at Dk = 128 and 64
+  // (shaders/gated_delta_prefill.comp -DPRODUCT). Appended before Count so
+  // earlier ComputeKernel ids stay stable.
+  GatedDeltaProductBF16,
+  GatedDeltaProductK64BF16,
+  // K-slab variant of Exl3GemvMrF32 (exl3_gemv_mr.comp -DEXL3_KSLAB=1,
+  // exl3_kslab.h). Appended before Count so kernel ids stay stable.
+  Exl3GemvMrKslabF32,
+  // Fused post-norm + residual add + pre-norm
+  // (rms_norm_sandwich.comp; fast::RMSNormSandwich).
+  RmsNormSandwichBF16,
+  // Tiled SDPA backward and its sliding window (upstream #5214): the tile
+  // accumulate and the training forward's window mask. Appended before Count
+  // so kernel ids stay stable.
+  SdpaVjpAccumF32,
+  SdpaVjpWindowMaskF32,
+  // Hypot (elementwise.comp -DHYPOT_ONLY).
+  ElementwiseHypotF32,
+  ElementwiseHypotF16,
+  ElementwiseHypotBF16,
+  // PLAIN_KV twins of the KV_HEADS=1 Q_CHUNK=8 causal flash kernels
+  // (shaders/sdpa_prefill_flash_causal_coopmat.comp): K and V read with plain
+  // indexing, bit-identical. Appended before Count so kernel ids stay stable.
+  SdpaCausalFlashCoopmatBF16Qchunk8PlainKv,
+  SdpaCausalFlashCoopmatBF16Qchunk8TailPlainKv,
+  SdpaCausalFlashCoopmatBF16Qchunk8RsPlainKv,
+  SdpaCausalFlashCoopmatBF16Qchunk8RsTailPlainKv,
+  // norm_add_norm.comp: RMSNorm + residual add (+ next RMSNorm) in one dispatch.
+  NormAddBF16,
+  NormAddNormBF16,
+  // WB #386: eight-agent 8x8 cooperative prefix, private tail, split merge.
+  SdpaDecodeSharedPrefix,
+  SdpaDecodePrivateTailHd64R4,
+  SdpaDecodePrivateTailHd128R3,
+  SdpaDecodePrivateTailHd128R4,
+  SdpaDecodeSharedMergeHd64,
+  ScanRowsInterleavedI32,
+  ScanRowsInterleavedU32,
+  // Split-K pass 1 at head width 256 for 8 query heads per key-value head
+  // with 4, 2 or 1 of them a workgroup (sdpa_decode_split_p1.comp
+  // -DSPLIT_SHARE), bit-identical to SdpaDecodeSplitP1R8BF16Hd256. Appended
+  // before Count so earlier ComputeKernel ids stay stable.
+  SdpaDecodeSplitP1R8By4BF16Hd256,
+  SdpaDecodeSplitP1R8By2BF16Hd256,
+  SdpaDecodeSplitP1R8By1BF16Hd256,
+  // qmm_vec.comp -DQMM_VEC_HC_INJECT: the one-row Q4 g64 bf16 projection
+  // with fast::HcInject as a per-column epilogue, on the plain 2x4 column
+  // (the G17C pick) and on the R2S4W2 fast batch-1 column. 0-ULP to the
+  // projection + HcInjectBF16. Appended before Count so kernel ids stay
+  // stable.
+  QmmVecQ4WordSubgroupBF16B1HcInjectEpi,
+  QmmVecQ4WordSubgroupBF16R2S4W2FastB1HcInjectEpi,
+  // Lean-4-certified 3-stage decoupled parallel Schur-Euler WY Gated
+  // DeltaProduct (R = 3) cooperative-matrix prefill (C = 8, M = 24 = 3x8,
+  // shaders/gated_delta_product_wy.comp, proofs/SchurEulerWy.lean).
+  // Appended before Count so earlier ComputeKernel ids stay stable.
+  GatedDeltaProductWyPrepBF16,
+  GatedDeltaProductWyScanBF16,
+  GatedDeltaProductWyOutBF16,
+  GatedDeltaProductWyPrepK64BF16,
+  GatedDeltaProductWyScanK64BF16,
+  GatedDeltaProductWyOutK64BF16,
   Count,
 };
 

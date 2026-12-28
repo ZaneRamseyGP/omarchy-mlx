@@ -89,6 +89,108 @@ def _run_patched(code: str, site: pathlib.Path):
     assert r.returncode == 0, r.stderr[-1200:]
 
 
+def test_cold_four_chat_prefill_reserves_only_the_current_segment(tmp_path):
+    pytest.importorskip("transformers")
+    site = _patched_mlx_lm(tmp_path, "0.32.0")
+    _run_patched(
+        """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+import mlx.core as mx
+from mlx_lm.generate import BatchGenerator
+from mlx_lm.models.cache import KVCache
+
+class EchoKV:
+    args = SimpleNamespace(num_attention_heads=1, num_key_value_heads=1, head_dim=4)
+
+    def make_cache(self):
+        return [KVCache()]
+
+    def __call__(self, tokens, cache):
+        b, n = tokens.shape
+        k = mx.broadcast_to(tokens[:, None, :, None].astype(mx.float32), (b, 1, n, 4))
+        cache[0].update_and_fetch(k, k + 20)
+        return mx.broadcast_to(mx.arange(16, dtype=mx.float32), (b, n, 16))
+
+mx.set_default_device(mx.cpu)
+runner = BatchGenerator(EchoKV(), prefill_batch_size=4, completion_batch_size=4,
+                        prefill_step_size=2048, max_tokens=3)
+prefix = 32767
+uids = runner.insert_segments([[[i] * prefix, [i + 4]] for i in range(1, 5)])
+runner.next()
+cache = runner._prompt_batch.prompt_cache[0]
+assert cache.size() == 2048 and cache.offset.tolist() == [2048] * 4
+assert cache.keys.shape == (4, 1, 32768, 4)
+for _ in range(15):
+    runner.next()
+    assert cache.keys.shape[2] == 32768
+assert cache.size() == prefix
+assert cache.keys[:, 0, prefix - 1, 0].tolist() == [1, 2, 3, 4]
+assert cache.values[:, 0, prefix - 1, 0].tolist() == [21, 22, 23, 24]
+runner.next()  # Move the four rows from prefill to decode.
+seen = {u: [] for u in uids}
+for _ in range(3):
+    _, out = runner.next()
+    for row in out:
+        seen[row.uid].append(row.token)
+assert list(seen.values()) == [[15] * 3] * 4
+runner.close()
+
+# The first cache allocation is based on the current segment, not the
+# request's total length across multiple segments or the decode budget.
+runner = BatchGenerator(EchoKV(), prefill_step_size=256)
+runner.insert_segments([[[2] * 513, [3] * 4097]])
+runner.next()
+cache = runner._prompt_batch.prompt_cache[0]
+assert cache.size() == 256 and cache.keys.shape[2] == 768
+runner.close()
+""",
+        site,
+    )
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_server_selects_disk_prompt_cache(tmp_path, version):
+    site = _patched_mlx_lm(tmp_path, version)
+    _run_patched(r'''
+import inspect
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+site = Path(sys.argv[1]).parent
+sys.path.insert(0, str(site))
+from mlx_lm import server
+from omarchy_mlx.prefix_kv import TieredPromptCache
+assert Path(inspect.getfile(TieredPromptCache)).parent == site / "omarchy_mlx"
+
+server.mx.distributed.init = lambda: SimpleNamespace(rank=lambda: 0)
+server.ModelProvider = lambda args: SimpleNamespace(cli_args=args)
+server.ResponseGenerator = lambda provider, cache: cache
+selected = []
+server._run_http_server = lambda host, port, cache, **kwargs: selected.append(cache)
+
+sys.argv = ["mlx_lm.server"]
+server.main()
+assert type(selected.pop()) is server.LRUPromptCache
+
+sys.argv += ["--prompt-cache-cold-dir", str(Path(server.__file__).parent),
+             "--prompt-cache-hot-mib", "0", "--prompt-cache-bytes", "1M"]
+server.main()
+cache = selected.pop()
+assert type(cache) is TieredPromptCache
+layer = server.make_prompt_cache(SimpleNamespace(layers=[None]))[0]
+keys = server.mx.ones((1, 1, 3, 4))
+layer.update_and_fetch(keys, keys)
+cache.insert_cache("model", [1, 2, 3], [layer])
+state, rest = cache.fetch_nearest_cache("model", [1, 2, 3, 4])
+assert cache.hot_bytes == 0 and rest == [4] and state[0].offset == 3
+merged = layer.merge(state)
+assert merged.keys[0, 0, :3, :].sum().item() == 12
+''', site)
+
+
 def test_full_series_applies(venv):
     venv_root, version = venv
     r = _apply(venv_root)
@@ -96,6 +198,17 @@ def test_full_series_applies(venv):
     assert r.returncode == 0, f"series failed on mlx-lm {version}:\n{detail}"
     expected_series = "patches/mlx-lm-0.32" if version == "0.32.0" else "patches"
     assert f"mlx-lm patch series: {expected_series}" in r.stdout
+    models = venv_root / "lib" / "python3.11" / "site-packages" / "mlx_lm" / "models"
+    assets = {
+        "bailing_moe_v3_vl.py": "ling33.py",
+        "ling33_csa.py": "ling33_csa.py",
+        "ling33_csa.LICENSE": "ling33-csa-license.txt",
+    }
+    for installed, source in assets.items():
+        if version == "0.32.0":
+            assert (models / installed).read_bytes() == (REPO / "omarchy_mlx" / source).read_bytes()
+        else:
+            assert not (models / installed).exists()
 
 
 def test_second_run_is_idempotent(venv):

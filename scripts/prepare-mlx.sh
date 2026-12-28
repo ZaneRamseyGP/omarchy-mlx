@@ -123,8 +123,6 @@ patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
 patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
   < "$ROOT/patches/mlx-array-desc-use-count.patch"
 patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
-  < "$ROOT/patches/mlx-export-dense-constants.patch"
-patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
   < "$ROOT/patches/mlx-linalg-gpu.patch"
 patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
   < "$ROOT/patches/mlx-python-buffer.patch"
@@ -300,6 +298,9 @@ patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
 # sockets get keepalive plus larger kernel buffers for high-latency links.
 patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
   < "$ROOT/patches/mlx-ring-peer-loss.patch"
+# Drop this macOS RDMA backport once the MLX pin includes upstream #5229.
+patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
+  < "$ROOT/patches/mlx-jaccl-cut-through.patch"
 # Fused non-greedy categorical sampling (fast::CategoricalGumbelArgmax;
 # gumbel draw + add + argmax in one chunk kernel + ArgReduceCombine).
 # Last: its fast.* context lines span edits from the earlier fast.* patches.
@@ -458,6 +459,30 @@ patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
 # fully patched gated_delta_update.cpp.
 patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
   < "$ROOT/patches/mlx-gdn-seq-slc-prefetch.patch"
+# Gated DeltaProduct: gated_delta_update takes R (k, v, beta) steps per query
+# token (one decay before, one readout after); use_fallback gains `steps`.
+patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
+  < "$ROOT/patches/mlx-gated-delta-product.patch"
+# Fused sandwich RMSNorm: post-norm, residual add and next pre-norm in one
+# dispatch (fast::rms_norm_sandwich).
+patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
+  < "$ROOT/patches/mlx-fast-rms-norm-sandwich.patch"
+patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
+  < "$ROOT/patches/mlx-metal-rope-batch16.patch"
+# Ship the kit-side ANE smoke as the `omarchy-ane-smoke` console script
+# (overlay/python/mlx/_omarchy_ane_smoke.py): the qualification kit's `ane`
+# step runs it on PATH and without it reports exit 127.
+patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
+  < "$ROOT/patches/mlx-omarchy-ane-smoke-entry.patch"
+# Diagnostic memory-pool counters: a small backend-neutral memory API plus
+# Python binding. The Omarchy Vulkan allocator provides the real counters;
+# other backends return the zero/unsupported default.
+patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
+  < "$ROOT/patches/mlx-memory-pool-stats.patch"
+
+# STQ PAIR1 and SPEC1 share the EXL3 tile walk and reconstruction.
+patch --directory="$STAGING_DIR" --strip=1 --forward --fuzz=0 \
+  < "$ROOT/patches/mlx-fast-stq-decode.patch"
 
 # Source stamp for test provenance lines: the staged tree is not a git
 # checkout, so a direct CMake test build cannot name the commit it tests.

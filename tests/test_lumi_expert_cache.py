@@ -15,6 +15,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 
@@ -176,6 +177,76 @@ class TestAlignedExpertPack(unittest.TestCase):
             bad.validate()
 
 
+class TestSafetensorsExpertSource(unittest.TestCase):
+    def test_discovered_expert_must_fit_each_stacked_bank(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stem = "layers.0.feed_forward."
+            up = np.arange(24, dtype=np.uint8).reshape(3, 2, 4)
+            scales = np.arange(8, dtype=np.uint8).reshape(2, 2, 2)
+            down = np.full((3, 2, 4), 42, dtype=np.uint8)
+            down_scales = np.full((3, 2, 2), 127, dtype=np.uint8)
+            _write_safetensors(
+                root / "model.safetensors",
+                {
+                    stem + "up_proj": ("U8", up),
+                    # Reading expert 2 from this bank used to return the
+                    # first four bytes of down_proj without a short read.
+                    stem + "up_proj_scale": ("U8", scales),
+                    stem + "down_proj": ("U8", down),
+                    stem + "down_proj_scale": ("U8", down_scales),
+                },
+            )
+            bindings = lumi.discover_ergo_bindings(root, [0])
+            self.assertIn((0, 2), bindings)
+            source = lumi.SafetensorsExpertSource(root, bindings)
+
+            mock_reader = Mock(spec=lumi.mflashkv_io.ExpertReader)
+            error = r"expert 2 out of bounds for .*up_proj_scale shape \(2, 2, 2\)"
+            with self.assertRaisesRegex(ValueError, error):
+                source.read_size((0, 2))
+            with self.assertRaisesRegex(ValueError, error):
+                source.read_experts([(0, 1), (0, 2)], mock_reader)
+            mock_reader.read_slices.assert_not_called()
+
+            reader = lumi.mflashkv_io.ExpertReader(force_pread=True)
+            try:
+                (payload,) = source.read_experts([(0, 1)], reader)
+            finally:
+                reader.close()
+            self.assertEqual((payload.layer, payload.expert), (0, 1))
+            self.assertEqual(payload.nbytes, source.read_size((0, 1)))
+            np.testing.assert_array_equal(payload.banks["fc1.weight"], up[1].view(np.uint32))
+            np.testing.assert_array_equal(payload.banks["fc1.scales"], scales[1])
+            np.testing.assert_array_equal(payload.banks["fc2.weight"], down[1].view(np.uint32))
+            np.testing.assert_array_equal(payload.banks["fc2.scales"], down_scales[1])
+
+    def test_invalid_stacked_axis_is_rejected_before_io(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_safetensors(
+                root / "model.safetensors",
+                {
+                    "stack": ("U8", np.zeros((2, 4), dtype=np.uint8)),
+                    "scalar": ("U8", np.array(3, dtype=np.uint8)),
+                    "empty": ("U8", np.empty((0, 4), dtype=np.uint8)),
+                },
+            )
+            valid = lumi.ExpertTensorBinding("weight", "stack", stacked_axis0=True)
+            for name, expert in (("stack", -1), ("scalar", 1), ("empty", 1)):
+                with self.subTest(name=name, expert=expert):
+                    invalid = lumi.ExpertTensorBinding("weight", name, stacked_axis0=True)
+                    source = lumi.SafetensorsExpertSource(
+                        root, {(0, 0): (valid,), (0, expert): (invalid,)}
+                    )
+                    reader = Mock(spec=lumi.mflashkv_io.ExpertReader)
+                    with self.assertRaisesRegex(
+                        ValueError, rf"expert {expert} out of bounds for {name} shape"
+                    ):
+                        source.read_experts([(0, expert)], reader)
+                    reader.read_slices.assert_not_called()
+
+
 class TestDraftExpertIO(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -217,6 +288,20 @@ class TestDraftExpertIO(unittest.TestCase):
         self.assertEqual(policy.prefix([1, 2]), 1)
         self.assertEqual(self.policy(0).prefix([1, 4]), 1)
         self.assertEqual(self.policy().prefix([]), 0)
+
+    def test_prefix_does_not_visit_tokens_after_a_rejected_proposal(self):
+        visited = []
+
+        class TrackedTokens(list):
+            def __iter__(self):
+                for token in super().__iter__():
+                    visited.append(token)
+                    yield token
+
+        self.cache.prefetch = Mock()
+        self.assertEqual(self.policy().prefix(TrackedTokens([1, 3, 4, 2])), 2)
+        self.assertEqual(visited, [1, 3, 4])
+        self.cache.prefetch.assert_called_once_with([(0, 1)])
 
     def test_equal_gain_stops_and_successful_probes_raise_the_cutoff(self):
         policy = self.policy()
@@ -860,3 +945,51 @@ print("ok")
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWaveGroupingArgsort(unittest.TestCase):
+    """The one-pass argsort wave grouping matches the unique()+isin() pair
+    exactly — same waves, same ascending flat positions — on shapes the
+    scheduler sees in practice."""
+
+    def _old_plan(self, idx, wave_size):
+        unique = [int(e) for e in np.unique(idx)]
+        waves = [unique[i : i + wave_size] for i in range(0, len(unique), wave_size)]
+        positions = []
+        for wave in waves:
+            mask = np.isin(idx, wave)
+            positions.append(np.nonzero(mask)[0])
+        return waves, positions
+
+    def test_parity_random_route_tables(self):
+        rng = np.random.default_rng(0)
+        for _ in range(120):
+            span = int(rng.integers(1, 200))
+            n = int(rng.integers(1, 4000))
+            idx = rng.integers(0, span, size=n)
+            wave_size = int(rng.integers(1, 20))
+            store = object.__new__(lumi.WavePrefillScheduler)
+            store.wave_size = wave_size
+            got_waves, got_pos = store._plan_waves_with_positions(idx)
+            exp_waves, exp_pos = self._old_plan(idx, wave_size)
+            self.assertEqual(got_waves, exp_waves)
+            self.assertEqual(len(got_pos), len(exp_pos))
+            for got, exp in zip(got_pos, exp_pos):
+                self.assertTrue(np.array_equal(got, exp))
+
+    def test_routed_subset_and_empty(self):
+        store = object.__new__(lumi.WavePrefillScheduler)
+        store.wave_size = 2
+        # Experts 6..9 unrouted (the overlap-test shape).
+        idx = np.array([5, 0, 1, 4, 2, 3, 0, 2, 4, 5, 3, 1], dtype=np.int64)
+        waves, positions = store._plan_waves_with_positions(idx)
+        exp_waves, exp_pos = self._old_plan(idx, 2)
+        self.assertEqual(waves, exp_waves)
+        for got, exp in zip(positions, exp_pos):
+            self.assertTrue(np.array_equal(got, exp))
+        self.assertEqual(store.plan_waves(idx), exp_waves)
+        # Empty input yields no waves, like np.unique on an empty array.
+        empty = np.array([], dtype=np.int64)
+        self.assertEqual(store.plan_waves(empty), [])
+        waves, positions = store._plan_waves_with_positions(empty)
+        self.assertEqual((waves, positions), ([], []))

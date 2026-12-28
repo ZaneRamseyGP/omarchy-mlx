@@ -3024,6 +3024,7 @@ TEST_CASE("M3 parts keep designed fallbacks and every lever stays env-overridabl
   CHECK(!qmm_g13c_multi_4m_r2s15_default_part(g15g));
   CHECK(!qmm_swiglu_r2s16_default_part(g15g, 1024u));
   CHECK(!qmm_swiglu_r2s19_default_part(g15g, 1216u));
+  CHECK(!qmm_swiglu_r1_default_part(g15g, 1216u));
   CHECK(!qmm_lm_r2s16_midsb_default_part(g15g));
   CHECK(!resnorm_vec_default_part(g15g));
   CHECK(!qmm_fast_only_default_part(g15g));
@@ -3077,6 +3078,8 @@ TEST_CASE("M3 parts keep designed fallbacks and every lever stays env-overridabl
   }
   // Catch-all-true rows: unlisted parts take the enabled default.
   CHECK(vocab_tail_chunked_default(g15g));
+  CHECK(argreduce_chunked_default(g15g, 32000));
+  CHECK_FALSE(lse_lanes_default(g15g, 32000));
   CHECK(wave_sched_default_part(g15g));
   CHECK(sdpa_decode_f16_without_coopmat_part(g15g, 512u));
   CHECK(gather_qmm_sub_default_part(g15g, ""));
@@ -3168,6 +3171,10 @@ TEST_CASE("M3 parts keep designed fallbacks and every lever stays env-overridabl
       [&] { return prologue_norm_default_part(g15g); }, false);
   env_bool("MLX_OMARCHY_VOCAB_TAIL_CHUNKED",
       [&] { return vocab_tail_chunked_default(g15g); }, true);
+  env_bool("MLX_OMARCHY_VOCAB_TAIL_CHUNKED",
+      [&] { return argreduce_chunked_default(g15g, 32000); }, true);
+  env_bool("MLX_OMARCHY_LSE_LANES",
+      [&] { return lse_lanes_default(g15g, 32000); }, false);
   env_bool("MLX_OMARCHY_WAVE_SCHED",
       [&] { return wave_sched_default_part(g15g); }, true);
   env_bool("MLX_OMARCHY_GATHER_QMM_SUB",
@@ -3335,10 +3342,29 @@ TEST_CASE("G13G prefers two-row recur8 unless staged was requested") {
   const std::string m1 = "Apple M1 (G13G B1)";
   CHECK(gdn_recur8_r2_default(m1, false));
   CHECK(!gdn_recur8_r2_default(m1, true));
-  CHECK(!gdn_recur8_r2_default("Apple M1 Max (G13C B1)", false));
   CHECK(!gdn_recur8_r2_default("unknown", false));
   CHECK(gdn_recur8_r2_default("Apple M4 Pro (G16S B1)", false));
   CHECK(gdn_recur8_r2_default("Apple M4 Pro (G16S B1)", true));
+}
+
+// receipts/2026-12-23-g14c-recur8-r2: bit-identical to recur8 and staged on three models.
+TEST_CASE("G14C prefers two-row recur8 unless staged was requested") {
+  using omarchy::gdn_recur8_r2_default;
+  const std::string m2_max = "Apple M2 Max (G14C B1)";
+  CHECK(gdn_recur8_r2_default(m2_max, false));
+  CHECK(!gdn_recur8_r2_default(m2_max, true));
+  // Not measured: the base M2 keeps recur8.
+  CHECK(!gdn_recur8_r2_default("Apple M2 (G14G B1)", false));
+}
+
+TEST_CASE("G13C prefers two-row recur8 unless staged was requested") {
+  using omarchy::gdn_recur8_r2_default;
+  const std::string m1_max = "Apple M1 Max (G13C C0)";
+  CHECK(gdn_recur8_r2_default(m1_max, false));
+  CHECK(!gdn_recur8_r2_default(m1_max, true));
+  // Not measured: M1 Pro and M1 Ultra keep recur8.
+  CHECK(!gdn_recur8_r2_default("Apple M1 Pro (G13S C0)", false));
+  CHECK(!gdn_recur8_r2_default("Apple M1 Ultra (G13D C0)", false));
 }
 
 // G16C (Apple M4 Max) admission: maskless GDN prefill takes recur32
@@ -3638,6 +3664,60 @@ TEST_CASE("capsim g13c swiglu r2s19 prefers over r1") {
     CHECK(qmm_swiglu_r2s19_want(g13c, 12288u, nullptr,
                                 omarchy::env_str("MLX_OMARCHY_SWIGLU_R2S19")));
   }
+  omarchy::env_note_eval();
+}
+
+// G13G (Apple M1) at the R2S19 shapes: the 256-thread R1S8W2 was
+// measured +1.49% median per-pair decode delta over R2S19W2Fast on
+// jwm1 (20 ABBA pairs, 14/20 wins, identical greedy ids) but the
+// 95% CI of the median includes 0 (p=0.058) and the pre-registered
+// 40-pair settle run never landed, so per the pre-registered rule
+// qmm_swiglu_r1_default_part admits nothing — R1 is opt-in only via
+// SWIGLU_R1=1 (receipts/2026-12-23-w12-g13g-swiglu-r1-4b.md). R2S19
+// keeps the slot by default.
+TEST_CASE("capsim g13g swiglu r1 opt-in over r2s19") {
+  using namespace omarchy;
+  const std::string g13g = "Apple M1 (G13G B1)";
+  const std::string g13c = "Apple M1 Max (G13C C0)";
+  const std::string g14c = "Apple M2 Max (G14C B1)";
+  const char* off = "0";
+  const char* on = "1";
+
+  EnvScope r1("MLX_OMARCHY_SWIGLU_R1");
+  EnvScope r19("MLX_OMARCHY_SWIGLU_R2S19");
+  unsetenv("MLX_OMARCHY_SWIGLU_R1");
+  omarchy::env_note_eval();
+  unsetenv("MLX_OMARCHY_SWIGLU_R2S19");
+  omarchy::env_note_eval();
+
+  // The part table admits nothing: no default R1 at any width.
+  CHECK(!qmm_swiglu_r1_default_part(g13g, 9728u));
+  CHECK(!qmm_swiglu_r1_default_part(g13g, 1216u));
+  CHECK(!qmm_swiglu_r1_default_part(g13g, 3072u));
+  CHECK(!qmm_swiglu_r1_default_part(g13g, 12288u));
+  CHECK(!qmm_swiglu_r1_default_part(g13c, 9728u));
+  CHECK(!qmm_swiglu_r1_default_part(g14c, 9728u));
+  CHECK(!qmm_swiglu_r1_default(g13g));
+
+  // The R2S19 row stays in the part table.
+  CHECK(qmm_swiglu_r2s19_default_part(g13g, 9728u));
+
+  // Default route: R2S19 keeps the slot at the R2S19 widths and the
+  // non-matching widths never had the row.
+  CHECK(qmm_swiglu_r2s19_want(g13g, 9728u, nullptr, nullptr));
+  CHECK(qmm_swiglu_r2s19_want(g13g, 1216u, nullptr, nullptr));
+  CHECK(!qmm_swiglu_r2s19_want(g13g, 3072u, nullptr, nullptr));
+  CHECK(!qmm_swiglu_r2s19_want(g13g, 12288u, nullptr, nullptr));
+
+  // SWIGLU_R1=0 keeps R2S19; =1 forces R1 (the opt-in);
+  // SWIGLU_R2S19=1/0 still overrides.
+  CHECK(qmm_swiglu_r2s19_want(g13g, 9728u, off, nullptr));
+  CHECK(!qmm_swiglu_r2s19_want(g13g, 9728u, on, nullptr));
+  CHECK(qmm_swiglu_r2s19_want(g13g, 9728u, nullptr, on));
+  CHECK(!qmm_swiglu_r2s19_want(g13g, 9728u, nullptr, off));
+
+  // G13C/G18G rows are untouched.
+  CHECK(qmm_swiglu_r2s19_want(g13c, 9728u, nullptr, nullptr));
   omarchy::env_note_eval();
 }
 
