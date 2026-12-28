@@ -60,11 +60,20 @@ def provenance() -> str:
 
 def mem_available_mib() -> int:
     m = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+    if m is None:
+        raise RuntimeError(
+            "/proc/meminfo: no MemAvailable line (lxcfs-style or reduced "
+            "meminfo); refusing to record a receipt without the host-memory "
+            "figure")
     return int(m.group(1)) // 1024
 
 
 def rss_mib() -> int:
     m = re.search(r"VmRSS:\s+(\d+)", Path("/proc/self/status").read_text())
+    if m is None:
+        raise RuntimeError(
+            "/proc/self/status: no VmRSS line; refusing to record a receipt "
+            "without the rss figure")
     return int(m.group(1)) // 1024
 
 
@@ -172,6 +181,12 @@ def perf_phase(bench: Bench, args) -> dict:
                 decode.append((len(times) - 1) / (times[-1] - times[0]))
         return prefill, decode
 
+    def tok_per_s(tokens: int, times: list):
+        # A zero prefill median — every rep's first token inside one clock
+        # tick — cannot price a token; report it like an unmeasured cell.
+        med = statistics.median(times) if times else 0
+        return tokens / med if med > 0 else "not measured"
+
     bench.run(synthetic_prompt(bench.tok, 512), 8, stop_on_eos=False)
     p512, d512 = prefill_decode(512, args.perf_n)
     p2048, d2048 = prefill_decode(2048, args.prefill2048_n)
@@ -179,11 +194,10 @@ def perf_phase(bench: Bench, args) -> dict:
         "defer_tokens": defer_tokens,
         "ttft_card_prompt_s": stats(ttft), "ttft_prompt_tokens": len(ttft_prompt),
         "prefill_512_s": stats(p512),
-        "prefill_512_tok_s": 512 / statistics.median(p512) if p512 else "not measured",
+        "prefill_512_tok_s": tok_per_s(512, p512),
         "prefill_2048_s": stats(p2048),
-        "prefill_2048_tok_s": (2048 / statistics.median(p2048) if p2048
-                              else "skipped (--prefill2048-n 0)" if args.prefill2048_n == 0
-                              else "not measured"),
+        "prefill_2048_tok_s": ("skipped (--prefill2048-n 0)" if args.prefill2048_n == 0
+                              else tok_per_s(2048, p2048)),
         "decode_after_512_tok_s": stats(d512), "decode_after_2048_tok_s": stats(d2048),
         "decode_tokens": args.n_decode,
         "peak_mem_gb_mx": mx.get_peak_memory() / 1e9,
@@ -272,6 +286,36 @@ def load_jsonl(path: Path) -> list[dict]:
     return [json.loads(ln) for ln in path.read_text().splitlines() if ln.strip()]
 
 
+def load_state(out: Path, model_id: str, revision: str, model_label: str) -> dict:
+    """Resume a checkpoint whose header matches, else start fresh.
+
+    A file with a matching header but a missing or null 'turns' key resumes
+    with an empty list (nothing to lose); a 'turns' that is not a list of
+    objects, or a checkpoint whose top level is not a JSON object at all, is
+    refused by name - a hand-edited checkpoint must not crash the run with a
+    KeyError/AttributeError at the page_cache scan or the append."""
+    state = json.loads(out.read_text()) if out.exists() else {}
+    if not isinstance(state, dict):
+        raise SystemExit(
+            f"refused: {out}: checkpoint must be a JSON object "
+            f"(found {type(state).__name__}); refusing to resume a "
+            "hand-edited checkpoint")
+    if (state.get("model_id"), state.get("revision"), state.get("harness_version")) != (
+            model_id, revision, HARNESS_VERSION):
+        return {"model_id": model_id, "revision": revision, "label": model_label,
+                "harness_version": HARNESS_VERSION, "turns": []}
+    turns = state.get("turns")
+    if turns is None:
+        state["turns"] = []
+    elif not isinstance(turns, list) or not all(
+            isinstance(t, dict) for t in turns):
+        raise SystemExit(
+            f"refused: {out}: 'turns' must be a list of objects "
+            f"(found {type(turns).__name__}); refusing to resume a "
+            "hand-edited checkpoint")
+    return state
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-id", required=True)
@@ -296,11 +340,7 @@ def main() -> int:
     phases = args.phases.split(",")
 
     out = Path(args.out)
-    state = json.loads(out.read_text()) if out.exists() else {}
-    if (state.get("model_id"), state.get("revision"), state.get("harness_version")) != (
-            args.model_id, args.revision, HARNESS_VERSION):
-        state = {"model_id": args.model_id, "revision": args.revision, "label": args.model_label,
-                 "harness_version": HARNESS_VERSION, "turns": []}
+    state = load_state(out, args.model_id, args.revision, args.model_label)
 
     def save():
         tmp = out.with_suffix(".tmp")

@@ -28,9 +28,9 @@
       "reason": "0.32 additionally widens upstream's fp8 ue8m0 weight_block_size gate to accept [1,32] blocks; 0.31.3's utils.py has no such branch to widen"
     },
     "mlx-lm-kv-presize.patch": {
-      "sha031": "d44d036177bba3be1d6e3180826e49d23c686b2a57474a6b0a8e0955e374646d",
-      "sha032": "bc5e3549e9ef23b7c6035d998c2477ffec500a8bab539a073d8854e8e7b44af7",
-      "reason": "0.32's generate.py needs an explicit KVCache import added for the isinstance check; 0.31.3 already imports KVCache"
+      "sha031": "af2cfcc9d783ec95e91f1afadb593c9a4e0e974b95988dc48ae4505a72d4dd79",
+      "sha032": "df427f50abb2aed45fcc20cef63bdf26eb7bc2eaca7a1a93965399b79c4ba58a",
+      "reason": "0.32 imports KVCache and BatchKVCache explicitly, uses stop_sequences and _shift_offset, and sizes the first explicit prompt segment before splitting off the decode token. 0.31.3 uses state_machines, _advance_offset and whole-prompt reservations."
     },
     "mlx-lm-load-global-scale.patch": {
       "sha031": "01ee4114323250e9446dd5137bc9009c1f00770f037b856003166fe4545d08d6",
@@ -43,8 +43,8 @@
       "reason": "0.32 API renames: `stream` (was generation_stream), `history.propose` for the lookup draft, unqualified cache helpers, greedy_sampler default"
     },
     "mlx-lm-nested-cachelist-uniform-quant.patch": {
-      "sha031": "13ff00410f9c2dab0f0bafed8809f7dfbef834237c1d8204e6350ff81dfd7465",
-      "sha032": "beb9e67ecd171ab0ee31638d31a34ca0170153115d6a58bf3a911f05cfa23f44",
+      "sha031": "e2963b24d91c46cac4f430fb70df8d672f8cfb80b24319439b26aba398ea63c4",
+      "sha032": "084e286b24f98ca28ed32d42c034dcb762a777b7a8ed961749bb07a0d0a2c1d7",
       "reason": "0.32 folds in the sealed-cache path (to_sealed, _SEAL_KV_VBITS, CacheList import); SealKV ships only in the 0.32 series"
     },
     "mlx-lm-prefill-keep-cache-b60.patch": {
@@ -53,8 +53,8 @@
       "reason": "different roles per series: the 0.31.3 copy is the frozen #2578 legacy-reversal target; the 0.32 copy is the live prefill-keep-cache patch (B60-only gate)"
     },
     "mlx-lm-prefill-step-memory.patch": {
-      "sha031": "3c59cf2cad91b08248a0e2f52ddd22dadd581bc53eecabd65cc14deaad927990",
-      "sha032": "63add4faee9fb350bf73ae37a9f2816595345f52ec45d67b3321518c41cc7f12",
+      "sha031": "953e37e7ac96ce87e3ce0a1f06ef4dec6196698c6d6e321527fb639057afec95",
+      "sha032": "e3cd138d2966be3b14df518f0fdc3969008781fdfb733bda95cf7d3d4c0cf2f8",
       "reason": "0.32 additionally plumbs the --prefill-step-size CLI argument; 0.31.3's generate.py has no such argparse site"
     },
     "mlx-lm-qwen35-qk-scaled.patch": {
