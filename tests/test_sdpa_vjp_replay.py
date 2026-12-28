@@ -155,6 +155,9 @@ class SdpaVjpReplayTest(unittest.TestCase):
     def test_which_training_shapes_are_fused(self) -> None:
         self.replay("training_gate")
 
+    def test_masked_scores_ignore_nonfinite_gradient_inputs(self) -> None:
+        self.replay("masked_nonfinite")
+
 
 if __name__ == "__main__":
     unittest.main()

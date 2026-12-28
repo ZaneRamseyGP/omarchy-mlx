@@ -236,6 +236,34 @@ class DSparkShimTests(unittest.TestCase):
             self.assertEqual(served._served, peaked._served)
             self.assertEqual(list(served._pending), list(peaked._pending))
 
+    def test_direct_proposal_burst_refills_from_last_id_and_discards_stale_tail(self):
+        with tempfile.TemporaryDirectory() as td:
+            model, draft = self._model_with_draft(td)
+            model.model._mtp_capture.clear()
+            draft._served = [7]
+            draft._pending.extend([11, draft.args.vocab_size])
+            anchors = []
+
+            def refill(tokens):
+                anchors.append(int(tokens.reshape(-1)[-1]))
+                model.model._mtp_capture.clear()
+                draft._served.clear()
+                draft._pending.extend([19, 23, 29])
+
+            with patch.object(draft, "_sync", side_effect=refill):
+                self.assertEqual(draft.serve_token_ids(mx.array([7]), 0).tolist(), [])
+                self.assertEqual(draft.serve_token_ids(mx.array([7]), 4).tolist(), [11, 0, 19, 23])
+                self.assertEqual(anchors, [0])
+                self.assertEqual(draft._served, [19, 23])
+                self.assertEqual(list(draft._pending), [29])
+
+                # A new target capture invalidates the tail even when the
+                # anchor happens to match the previous continuation token.
+                model.model._mtp_capture.append(mx.zeros((1,)))
+                self.assertEqual(draft.serve_token_ids(mx.array([23]), 1).tolist(), [19])
+                self.assertEqual(anchors, [0, 23])
+                self.assertEqual(list(draft._pending), [23, 29])
+
     def test_serve_token_id_advances_like_call(self):
         """``serve_token_id`` (the prefill-side serve) runs the same queue
         bookkeeping as ``__call__`` for the same chunk sequence, without
@@ -418,6 +446,43 @@ class DSparkShimTests(unittest.TestCase):
             self.assertEqual(draft._pos, 0)
             for layer in model.mtp.layers:
                 self.assertIsNone(layer.self_attn._ck)
+                self.assertEqual(layer.self_attn._offset, 0)
+
+    def test_step_grown_kv_matches_concat_reference(self):
+        from mlx_omarchy_ergo.mtp import DSparkArgs, DSparkAttention
+
+        args = DSparkArgs.from_dict(DSPARK_CFG)
+        attn = DSparkAttention(args)
+        attn.kv_step = 8
+        mx.eval(attn.parameters())
+        rng = np.random.RandomState(11)
+        ck_ref, cv_ref = None, None
+        pos = 0
+        for rows in (5, 3, 4, 3):
+            ctx = mx.array(rng.standard_normal((rows, args.hidden_size)).astype(np.float32))
+            x = mx.array(rng.standard_normal((1, args.block_size, args.hidden_size)).astype(np.float32))
+            rk = attn.k_norm(attn.k_proj(ctx).reshape(rows, attn.n_kv, attn.head_dim)).transpose(1, 0, 2)[None]
+            rv = attn.v_proj(ctx).reshape(rows, attn.n_kv, attn.head_dim).transpose(1, 0, 2)[None]
+            rk = attn.rope(rk.astype(mx.float32), offset=pos).astype(rv.dtype)
+            ck_ref = rk if ck_ref is None else mx.concatenate([ck_ref, rk], axis=2)
+            cv_ref = rv if cv_ref is None else mx.concatenate([cv_ref, rv], axis=2)
+
+            attn.observe(ctx, pos)
+            pos += rows
+            got = attn.block(x, pos)
+
+            B = x.shape[1]
+            q = attn.q_norm(attn.q_proj(x).reshape(1, B, attn.n_heads, attn.head_dim)).transpose(0, 2, 1, 3)
+            bk = attn.k_norm(attn.k_proj(x).reshape(1, B, attn.n_kv, attn.head_dim)).transpose(0, 2, 1, 3)
+            bv = attn.v_proj(x).reshape(1, B, attn.n_kv, attn.head_dim).transpose(0, 2, 1, 3)
+            q = attn.rope(q.astype(mx.float32), offset=pos).astype(x.dtype)
+            bk = attn.rope(bk.astype(mx.float32), offset=pos).astype(x.dtype)
+            o = mx.fast.scaled_dot_product_attention(
+                q, mx.concatenate([ck_ref, bk], axis=2), mx.concatenate([cv_ref, bv], axis=2), scale=attn.scale
+            )
+            want = attn.o_proj(o.transpose(0, 2, 1, 3).reshape(1, B, -1))
+            mx.eval(got, want)
+            np.testing.assert_array_equal(np.asarray(got), np.asarray(want))
 
 
 class DSparkRingTests(unittest.TestCase):
