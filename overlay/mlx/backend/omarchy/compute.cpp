@@ -799,6 +799,12 @@
 #include "gated_delta_prefill_legacy_bf16.h"
 #include "gated_delta_product_bf16.h"
 #include "gated_delta_product_k64_bf16.h"
+#include "gated_delta_product_wy_prep_bf16.h"
+#include "gated_delta_product_wy_scan_bf16.h"
+#include "gated_delta_product_wy_out_bf16.h"
+#include "gated_delta_product_wy_prep_k64_bf16.h"
+#include "gated_delta_product_wy_scan_k64_bf16.h"
+#include "gated_delta_product_wy_out_k64_bf16.h"
 #include "gated_delta_prefill_coopmat_bf16.h"
 #include "gated_delta_prefill_coopmat_batch_bf16.h"
 #include "gated_delta_prefill_coopmat_split_prep_bf16.h"
@@ -1783,6 +1789,10 @@ uint32_t kernel_subgroup32_workgroup(ComputeKernel kernel) {
     case ComputeKernel::InklingRelLogitsMask2DNormBF16:
     case ComputeKernel::MoeRegTopkRenormBF16:
     case ComputeKernel::MoeRegTopkRenormF16:
+    case ComputeKernel::GatedDeltaProductWyScanBF16:
+    case ComputeKernel::GatedDeltaProductWyScanK64BF16:
+    case ComputeKernel::GatedDeltaProductWyOutBF16:
+    case ComputeKernel::GatedDeltaProductWyOutK64BF16:
       return 32u;
 
     // 64-lane workgroup (qmm_coopmat16_bf16.comp, router vec4 sg32).
@@ -1868,6 +1878,8 @@ uint32_t kernel_subgroup32_workgroup(ComputeKernel kernel) {
     case ComputeKernel::QmmVecQ4SwigluBF16R1S4W2:
     case ComputeKernel::QmmVecQ4SwigluBF16R1S4W2Fast:
     case ComputeKernel::QmmVecQ4MultiToken4SubgroupBF16:
+    case ComputeKernel::GatedDeltaProductWyPrepBF16:
+    case ComputeKernel::GatedDeltaProductWyPrepK64BF16:
     case ComputeKernel::QmmVecQ4MultiToken8SubgroupBF16:
     case ComputeKernel::QmmVecQ4MultiToken16SubgroupBF16:
     case ComputeKernel::QmmVecQ4MultiToken4ResNormSubgroupBF16:
@@ -4116,6 +4128,30 @@ ShaderBytes shader_bytes(ComputeKernel kernel) {
     case ComputeKernel::GatedDeltaProductK64BF16:
       return {
           gated_delta_product_k64_bf16, gated_delta_product_k64_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyPrepBF16:
+      return {
+          gated_delta_product_wy_prep_bf16,
+          gated_delta_product_wy_prep_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyScanBF16:
+      return {
+          gated_delta_product_wy_scan_bf16,
+          gated_delta_product_wy_scan_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyOutBF16:
+      return {
+          gated_delta_product_wy_out_bf16,
+          gated_delta_product_wy_out_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyPrepK64BF16:
+      return {
+          gated_delta_product_wy_prep_k64_bf16,
+          gated_delta_product_wy_prep_k64_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyScanK64BF16:
+      return {
+          gated_delta_product_wy_scan_k64_bf16,
+          gated_delta_product_wy_scan_k64_bf16_size};
+    case ComputeKernel::GatedDeltaProductWyOutK64BF16:
+      return {
+          gated_delta_product_wy_out_k64_bf16,
+          gated_delta_product_wy_out_k64_bf16_size};
     case ComputeKernel::GatedDeltaPrefillCoopmatBF16:
       return {
           gated_delta_prefill_coopmat_bf16,
