@@ -30,7 +30,7 @@ import mlx.core as mx
 import numpy as np
 from ab_dispatch_census import (
     check_kslab_arm,
-    kslab_expects_slabs,
+    kslab_expected_dispatches,
     make_dispatch_reader,
 )
 
@@ -55,7 +55,7 @@ def set_arm(value):
 def measure(shape, slab_mb, rounds, calls, rng, dispatches):
     k_in, n_out, bits = (int(v) for v in shape.split("x"))
     words = k_in * n_out * bits // 16
-    slabbed = {"A": False, "B": kslab_expects_slabs(words * 2, k_in // 128, slab_mb)}
+    expected = {"A": 1, "B": kslab_expected_dispatches(words * 2, k_in // 128, slab_mb)}
     trellis = mx.array(rng.integers(0, 1 << 16, words, dtype=np.uint16))
     suh = mx.array(rng.choice([-1.0, 1.0], k_in).astype(np.float16))
     svh = mx.array(rng.uniform(0.5, 1.5, n_out).astype(np.float16))
@@ -77,7 +77,7 @@ def measure(shape, slab_mb, rounds, calls, rng, dispatches):
             run()
         before = dispatches()
         y = run()
-        per_call[name] = check_kslab_arm(name, dispatches() - before, slabbed[name], shape)
+        per_call[name] = check_kslab_arm(name, dispatches() - before, expected[name], shape)
         bits_seen[name] = np.asarray(y).view(np.uint32).copy()
     diffs = int(np.count_nonzero(bits_seen["A"] != bits_seen["B"]))
 
@@ -86,12 +86,13 @@ def measure(shape, slab_mb, rounds, calls, rng, dispatches):
         for name in "ABBA":
             set_arm(arms[name])
             run()  # the first call after a switch is not timed
-            before = dispatches()
             for _ in range(calls):
+                before = dispatches()
                 start = time.perf_counter()
                 run()
-                samples[name].append((time.perf_counter() - start) * 1e6)
-            check_kslab_arm(name, (dispatches() - before) / calls, slabbed[name], shape)
+                elapsed = time.perf_counter() - start
+                check_kslab_arm(name, dispatches() - before, expected[name], shape)
+                samples[name].append(elapsed * 1e6)
     set_arm(None)
     median = {name: statistics.median(v) for name, v in samples.items()}
     row = {
@@ -125,6 +126,14 @@ def main():
     ap.add_argument("--calls", type=int, default=20, help="timed calls per block")
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
+    if args.rounds < 1 or args.calls < 1:
+        ap.error("--rounds and --calls must be at least 1: the medians need samples")
+    shapes = args.shape or list(SHAPES)
+    for s in shapes:
+        parts = s.split("x")
+        if len(parts) != 3 or not all(p.isdigit() and int(p) > 0 for p in parts):
+            ap.error("--shape must be K_INxN_OUTxBITS with positive integers, "
+                     "got %r" % s)
 
     provenance = Path(__file__).with_name("mlx_provenance.py")
     line = subprocess.run(
@@ -138,7 +147,7 @@ def main():
     dispatches = make_dispatch_reader()
     rows = [
         measure(shape, args.slab_mb, args.rounds, args.calls, rng, dispatches)
-        for shape in args.shape or SHAPES
+        for shape in shapes
     ]
     if args.out:
         args.out.write_text(

@@ -71,12 +71,16 @@ SERIES_PATCHES=(
   mlx-lm-qwen3-coder-untyped-args.patch
   mlx-lm-max-tokens-min-one.patch
   mlx-lm-server-skip-logprob-read.patch
+  mlx-lm-batch-decode-history.patch
+  mlx-lm-server-cache-sampler.patch
   mlx-lm-generation-failure.patch
   mlx-lm-release-finished.patch
+  mlx-lm-skip-disabled-segment-kv.patch
   mlx-lm-gated-delta-fast-route.patch
   mlx-lm-gated-delta-fast-route-repeat.patch
   mlx-lm-gated-delta-raw.patch
   mlx-lm-gated-delta-ops-fallback.patch
+  mlx-lm-gdn-lazy-gates.patch
   mlx-lm-greedy-prune.patch
   mlx-lm-qwen35-qk-scaled.patch
   mlx-lm-qwen35-gdn-conv.patch
@@ -98,6 +102,9 @@ SERIES_PATCHES=(
   mlx-lm-readback-chunk.patch
   mlx-lm-deferred-token-yield.patch
   mlx-lm-server-alias-key.patch
+  mlx-lm-top-k-sparse-scatter.patch
+  mlx-lm-interactive-priority.patch
+  mlx-lm-cold-prefix-kv.patch
   mlx-lm-inkling2-loop.patch
   mlx-lm-load-global-scale.patch
   mlx-lm-inkling2-mtp.patch
@@ -120,14 +127,21 @@ SERIES_PATCHES=(
   mlx-lm-kvarn-kv.patch
   mlx-lm-sealkv.patch
   mlx-lm-twoseg-kv.patch
+  mlx-lm-twoseg-sealkv.patch
+  mlx-lm-twoseg-affine-quant.patch
+  mlx-lm-prefill-sdpa-tiles.patch
   mlx-lm-prefill-keep-cache.patch
   mlx-lm-prefill-keep-cache-b60.patch
   mlx-lm-nested-cachelist-uniform-quant.patch
   mlx-lm-inkling2-prefill-tiling.patch
   mlx-lm-inkling2-dflash2.patch
+  mlx-lm-dflash2-tree.patch
   mlx-lm-maya.patch
+  mlx-lm-gpu-suffix.patch
   mlx-lm-trackk-kv.patch
+  mlx-lm-batch-kv-compress.patch
   mlx-lm-sealkv-prokv.patch
+  mlx-lm-server-consumer-detokenize.patch
   mlx-lm-inkling2-parameter-views.patch
   mlx-lm-inkling2-looptopk.patch
 )
@@ -310,6 +324,13 @@ apply mlx-lm-max-tokens-min-one.patch
 # once at import). 0.32 series only; 0.31.3 keeps upstream behavior.
 if [[ "$SERIES" == "patches/mlx-lm-0.32" ]]; then
   apply mlx-lm-server-skip-logprob-read.patch
+  apply mlx-lm-batch-decode-history.patch
+  # Reuse sampler callables across concurrent requests with identical sampling
+  # parameters (when XTC is inactive) so GenerationBatch._step's batched
+  # `all(s is samplers[0])` fast path fires instead of B separate [1, vocab]
+  # sampler graphs per token, and skip tokenizer.encode("\n") on non-XTC
+  # requests. Kill switch: MLX_OMARCHY_SERVER_CACHE_SAMPLER=0. 0.32 series only.
+  apply mlx-lm-server-cache-sampler.patch
 else
   echo "server-skip-logprob-read: 0.32 series only; skipped on $SERIES"
 fi
@@ -319,6 +340,9 @@ apply mlx-lm-generation-failure.patch
 # Finished-request KV (#245): drop the last responses before the worker idles,
 # so the extracted KV is not held until the next request; both series.
 apply mlx-lm-release-finished.patch
+if [[ "$SERIES" == "patches" ]]; then
+  apply mlx-lm-skip-disabled-segment-kv.patch
+fi
 apply mlx-lm-gated-delta-fast-route.patch
 # GDN fast-route Hk!=Hv repeat: Qwen3.5-9B (Hk=16, Hv=32) hit the composed
 # per-token fallback without this; A/B 42 -> 317 tok/s prefill 512 on M2.
@@ -489,6 +513,9 @@ python3 "$ROOT/scripts/patch-mlx-lm-qwen3-rope-norm.py" "$VENV"
 # in Python. Set MLX_OMARCHY_GDN_RAW_REPEAT=1 to expand q/k here instead. The
 # 9B route passes the updated bf16-ULP numerics gate; see docs/numerics-gate.md.
 python3 "$ROOT/scripts/patch-mlx-lm-gdn-raw-repeat.py" "$VENV"
+if [[ "$SERIES" == "patches/mlx-lm-0.32" ]]; then
+  apply mlx-lm-gdn-lazy-gates.patch
+fi
 # GDN decode conv + delta (+ gated norm) as one dispatch, mx.fast.gdn_conv_delta_update
 # (Qwen3.5 / Qwen3.8 qwen3_5.py). The backend decides per chip (13-inch M1: mode 2, the
 # default since #352; every other chip keeps the stock route) and a wheel without the op
@@ -641,6 +668,13 @@ fi
 # wheel and the 94cdcae fork tree).
 
 apply mlx-lm-server-alias-key.patch
+# For small top-k on a single vocabulary row, write only the retained logits.
+apply mlx-lm-top-k-sparse-scatter.patch
+
+# This serving option is currently scoped to the packaged 0.31.3 API.
+if [[ "$SERIES" == "patches" ]]; then
+  apply mlx-lm-interactive-priority.patch
+fi
 
 # Watch Your Norms (EMNLP 2026) Eq. 4 MoE top-r rescaling for afmoe (Qwen4-35B-A3B):
 # MLX_OMARCHY_MOE_TOP_K (or --moe-top-k on the patched generate/server CLI) serves
@@ -792,9 +826,23 @@ fi
 # class layout (SealedQuantizedKVCache sits before KVCache).
 if [[ "$SERIES" == "patches/mlx-lm-0.32" ]]; then
   apply mlx-lm-twoseg-kv.patch
+  # Repair the SealKV conversion on fresh and already patched installs.
+  apply mlx-lm-twoseg-sealkv.patch
+  apply mlx-lm-twoseg-affine-quant.patch
 else
   echo "twoseg-kv: 0.32 series only; skipped on $SERIES"
 fi
+# Chunked prefill attention: base.py's dense scaled_dot_product_attention
+# route materializes B*H*L*S f32 scores in one call (~64 GiB at 32Kx32K/16
+# heads), so long prefill can exhaust memory. Opted-in dense serving calls
+# can use mlx_lm.omarchy_prefill_sdpa: query x key tiles merged with
+# an online softmax in f32, tile sizes from a per-device measured cache
+# (MLX_OMARCHY_PREFILL_QTILE/KVTILE overrides,
+# scripts/bench_prefill_sdpa_tiles.py --autotune populates it). Both
+# series; the 0.32 hunks anchor on the post-sealkv hook, the 0.31.3 hunks
+# on the bare else branch -- so this applies after twoseg-kv.
+# MLX_OMARCHY_PREFILL_CHUNK=1 opts in; cacheless training stays upstream.
+apply mlx-lm-prefill-sdpa-tiles.patch
 # Prefill keeps the allocator cache between chunks: mx.clear_cache() after every
 # chunk returned the chunk's scratch to the system (37 to 148 ms per call on
 # Inkling-2-Mini, G17C), and the next chunk allocated it again. The last chunk
@@ -817,16 +865,45 @@ apply mlx-lm-inkling2-prefill-tiling.patch
 # 3 Vulkan-compatible mx.fast.metal_kernel dispatches with pure-MLX fallback,
 # common-script DraftVocabulary, and fixed-block binary plain-decode gate.
 apply mlx-lm-inkling2-dflash2.patch
+apply mlx-lm-dflash2-tree.patch
+# Ling-3.3-flash uses the Bailing KDA model delivered on the 0.32 line.
+# Register the in-tree text decoder under the release's model_type.
+if [[ "$SERIES" == "patches/mlx-lm-0.32" && -f "$SITE/mlx_lm/models/bailing_moe_v3.py" &&
+      ! -e "$SITE/mlx_lm/models/bailing_moe_v3_vl/__init__.py" ]]; then
+  LING_MODEL="$SITE/mlx_lm/models/bailing_moe_v3_vl.py"
+  if [[ ! -e "$LING_MODEL" ]] || grep -q 'inclusionAI/Ling-3.3-flash (Bailing MoE V3.3)' "$LING_MODEL"; then
+    cp "$ROOT/omarchy_mlx/ling33_csa.py" "$SITE/mlx_lm/models/ling33_csa.py"
+    cp "$ROOT/omarchy_mlx/ling33-csa-license.txt" "$SITE/mlx_lm/models/ling33_csa.LICENSE"
+    cp "$ROOT/omarchy_mlx/ling33.py" "$LING_MODEL"
+  fi
+fi
 # Keep request policies shared between the two generator APIs.
 cp "$ROOT/scripts/omarchy_maya.py" "$ROOT/scripts/omarchy_shortlist.py" \
-   "$ROOT/scripts/omarchy_drafter.py" "$SITE/mlx_lm/"
+   "$ROOT/scripts/omarchy_drafter.py" "$ROOT/scripts/omarchy_prefill_sdpa.py" \
+   "$SITE/mlx_lm/"
 apply mlx-lm-maya.patch
+# Opt-in GPU-resident suffix corpus, using the existing single-sequence verifier.
+if [[ "$SERIES" == "patches/mlx-lm-0.32" ]]; then
+  cp "$ROOT/scripts/omarchy_suffix.py" "$SITE/mlx_lm/omarchy_suffix.py"
+  apply mlx-lm-gpu-suffix.patch
+fi
 # Track K compact KV (robbiemu/sufficient-work, MIT): asymmetric K10/V6
 # per-channel affine tile seals, 128-row tiles at ~52% of dense BF16 with
 # per-32-row Euclidean error bounds. --trackk-kv converts KVCache leaves on
 # layers --trackk-start-layer and beyond; earlier layers stay dense BF16.
 # Both 0.31.3 and 0.32 series.
 apply mlx-lm-trackk-kv.patch
+# Long-context batched serving (32K/4 fix): adds BatchQuantizedKVCache (Q4/Q8
+# continuous batching with Qwen4 _omarchy_indexer preservation), auto-tiled
+# dense & quantized prefill SDPA below Vulkan's 2 GiB maxStorageBufferRange,
+# batch-aware chunked prefill sizing, and memory/token-bounded admission in
+# BatchGenerator so excess 32K requests queue gracefully instead of failing
+# the batch with generation_failed. 0.32 series only.
+if [[ "$SERIES" == "patches/mlx-lm-0.32" ]]; then
+  apply mlx-lm-batch-kv-compress.patch
+else
+  echo "batch-kv-compress: 0.32 series only; skipped on $SERIES"
+fi
 # PRO-KV (arXiv:2603.11090) pre-RoPE mean removal on the SealKV cache,
 # opt-in via MLX_OMARCHY_SEALKV_PROKV=1: the cache removes one per-channel
 # mean c as the rotated offset o_j = R_j c before quantizing keys (values
@@ -839,6 +916,10 @@ if [[ "$SERIES" == "patches/mlx-lm-0.32" ]]; then
   apply mlx-lm-sealkv-prokv.patch
 else
   echo "sealkv-prokv: 0.32 series only; skipped on $SERIES"
+fi
+# Decode batched responses on the request thread (0.32 server API).
+if [[ "$SERIES" == "patches/mlx-lm-0.32" ]]; then
+  apply mlx-lm-server-consumer-detokenize.patch
 fi
 # Parameter views built once: BlockAttentionResidual reshaped its query and
 # MessageInput sliced and squeezed its query row on every decode token, four
@@ -872,6 +953,10 @@ apply mlx-lm-inkling2-looptopk.patch
 # Applies to both 0.31.3 and 0.32 series; kill switch
 # MLX_OMARCHY_INPLACE_ADAPTER_SWITCH=0.
 python3 "$ROOT/scripts/patch-mlx-lm-adapter-switch.py" "$VENV"
+mkdir -p "$SITE/omarchy_mlx"
+cp "$ROOT/omarchy_mlx/__init__.py" "$ROOT/omarchy_mlx/kv_hot_cold.py" \
+   "$ROOT/omarchy_mlx/prefix_kv.py" "$SITE/omarchy_mlx/"
+apply mlx-lm-cold-prefix-kv.patch
 # Every step succeeded: record the series and the mlx-lm version it was applied to (mlx-omarchy serve and the
 # diag profiling harnesses, through scripts/mlx_patch_stamp.py, read this).
 DIST_DIR="$(basename "$(ls -d "$SITE"/mlx_lm-*.dist-info 2>/dev/null | head -n 1)" .dist-info)"

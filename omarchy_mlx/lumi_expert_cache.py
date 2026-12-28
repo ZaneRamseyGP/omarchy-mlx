@@ -466,6 +466,10 @@ class SafetensorsExpertSource:
         start, end = int(info["data_offsets"][0]), int(info["data_offsets"][1])
         shape = tuple(int(x) for x in info["shape"])
         if bind.stacked_axis0:
+            # Discovery gets the expert count from one bank. A shorter bank
+            # must not turn a routed expert into a read of the next tensor.
+            if not shape or not 0 <= expert < shape[0]:
+                raise ValueError(f"expert {expert} out of bounds for {bind.tensor_name} shape {shape}")
             slice_bytes = (end - start) // shape[0]
             return str(self.root / shard_name), base + start + expert * slice_bytes, slice_bytes, dtype, shape[1:]
         return str(self.root / shard_name), base + start, end - start, dtype, shape
@@ -1101,14 +1105,24 @@ class DraftExpertPlanner:
             self._hits[i] = self._hits.get(i, 0) + int(i < accepted)
 
     def prefix(self, tokens: Sequence[int]) -> int:
-        """DFlash2 and MTP verify a chain: multiply conditional hit rates along that path."""
-        path = tuple(tokens)
-        probabilities = {}
+        """DFlash2 and MTP verify a chain: stop pricing descendants at the first rejection."""
+        known = set(self.cache.resident_host_keys())
+        reads = []
+        remaining = self.max_bytes
         reach = 1.0
-        for i in range(len(path)):
+        picked = 0
+        for i, token in enumerate(tokens):
             reach *= (1 + self._hits.get(i, 0)) / (2 + self._tried.get(i, 0))
-            probabilities[path[:i + 1]] = reach
-        return len(self.plan_tree(probabilities, max_nodes=len(path)))
+            cold = self.routes.get(token, frozenset()) - known
+            cost = sum(self._sizes[key] for key in cold)
+            if reach - cost / self.bytes_per_token <= 0 or cost > remaining:
+                break
+            picked = i + 1
+            remaining -= cost
+            known.update(cold)
+            reads.extend(sorted(cold))
+        self.cache.prefetch(reads)
+        return picked
 
     @staticmethod
     def _children(probabilities: Mapping[tuple[int, ...], float]):
@@ -1191,8 +1205,43 @@ class WavePrefillScheduler:
 
     def plan_waves(self, indices: np.ndarray) -> list[list[int]]:
         """Partition only the unique experts routed by `indices` into deterministic waves."""
-        unique = [int(e) for e in np.unique(np.asarray(indices, dtype=np.int64))]
-        return [unique[i : i + self.wave_size] for i in range(0, len(unique), self.wave_size)]
+        return self._plan_waves_with_positions(indices)[0]
+
+    def _plan_waves_with_positions(
+        self, indices: np.ndarray
+    ) -> tuple[list[list[int]], list[np.ndarray]]:
+        """Group routed experts into waves and their flat route positions in
+        one pass.
+
+        One stable argsort replaces the unique() + per-wave isin() pair:
+        equal expert ids land adjacently, so the unique ids, their counts
+        and every wave's flat route positions fall out of a single sort.
+        Same waves (ascending ids, `wave_size` per wave) and the same
+        ascending flat positions as the old two-pass grouping (pinned by
+        the parity test), without the O(routes x unique) mask scans that
+        dominated the old path at realistic route counts.
+        """
+        idx = np.asarray(indices, dtype=np.int64).reshape(-1)
+        order = np.argsort(idx, kind="stable")
+        sorted_ids = idx[order]
+        if sorted_ids.size == 0:
+            return [], []
+        boundary = np.empty(sorted_ids.shape, dtype=bool)
+        boundary[0] = True
+        boundary[1:] = sorted_ids[1:] != sorted_ids[:-1]
+        starts = np.nonzero(boundary)[0]
+        unique_ids = sorted_ids[starts]
+        total = sorted_ids.size
+        waves: list[list[int]] = []
+        positions: list[np.ndarray] = []
+        first = 0
+        while first < unique_ids.size:
+            last = min(first + self.wave_size, unique_ids.size)
+            stop = starts[last] if last < starts.size else total
+            waves.append([int(x) for x in unique_ids[first:last]])
+            positions.append(np.sort(order[starts[first]:stop]))
+            first = last
+        return waves, positions
 
     def run_layer(
         self,
@@ -1208,15 +1257,9 @@ class WavePrefillScheduler:
         order so callers scatter into the output tensor bit-identically to resident execution.
         """
         idx_arr = np.asarray(indices, dtype=np.int64).reshape(-1)
-        waves = self.plan_waves(idx_arr)
+        waves, wave_positions = self._plan_waves_with_positions(idx_arr)
         if not waves:
             return []
-
-        # Precompute route positions per wave once on the host.
-        wave_positions: list[np.ndarray] = []
-        for wave in waves:
-            mask = np.isin(idx_arr, wave)
-            wave_positions.append(np.nonzero(mask)[0])
 
         can_overlap = len(waves) > 1 and (2 * self.wave_size <= self.cache.gpu_slots)
         if not can_overlap:
