@@ -12,7 +12,7 @@
       "kernels": ["CastF32BF16", "CastIntW4W2"]
     },
     "affine-kv-pages-bf16": {
-      "binary": "omarchy_quant_dispatch_parity_tests",
+      "binary": "omarchy_kv_ops_tests",
       "case": "Q4 Q8 KV page strides match dense BF16 dequantization bit-exactly",
       "kernels": [
         "DequantKvPagesBF16"
