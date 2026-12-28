@@ -1181,7 +1181,7 @@ for src in omarchy_mlx/{__init__,prompt_cache}.py; do
     note_tag_skip "$src"
   fi
 done
-for serve_file in __init__.py catalog.py budget.py thermal.py warm_cache.py perf_placement.py w8a8_prefill.py export_fit_table.py __main__.py _mlxlm_server.py catalog.json; do
+for serve_file in __init__.py catalog.py budget.py thermal.py warm_cache.py vram_kv.py perf_placement.py w8a8_prefill.py export_fit_table.py __main__.py _mlxlm_server.py catalog.json; do
   if in_tag_tree "serve/mlx_omarchy_serve/$serve_file"; then
     curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/serve/mlx_omarchy_serve/$serve_file" \
       -o "$SERVE_PKG/$serve_file"
