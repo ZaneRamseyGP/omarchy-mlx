@@ -504,6 +504,8 @@ omarchy_shader(qmm_vec_q4_word_subgroup_bf16_r2s4w2 shaders/qmm_vec.comp -DUSE_B
 omarchy_shader(qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast shaders/qmm_vec.comp -DUSE_BF16=1 -DUSE_SUBGROUP=1 -DQMM_VEC_Q4_WORD=1 -DROWS_PER_SLOT=2 -DSLOTS_PER_GROUP=4 -DQMM_W2=1 -DQMM_W2_UPFRONT=1 -DQMM_FAST_ONLY=1)
 omarchy_shader(qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1 shaders/qmm_vec.comp -DUSE_BF16=1 -DUSE_SUBGROUP=1 -DQMM_VEC_Q4_WORD=1 -DROWS_PER_SLOT=2 -DSLOTS_PER_GROUP=4 -DQMM_W2=1 -DQMM_W2_UPFRONT=1 -DQMM_FAST_ONLY=1 -DQMM_WORD_BATCH1=1)
 omarchy_shader(qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1_convres_epi shaders/qmm_vec.comp -DUSE_BF16=1 -DUSE_SUBGROUP=1 -DQMM_VEC_Q4_WORD=1 -DROWS_PER_SLOT=2 -DSLOTS_PER_GROUP=4 -DQMM_W2=1 -DQMM_W2_UPFRONT=1 -DQMM_FAST_ONLY=1 -DQMM_WORD_BATCH1=1 -DQMM_VEC_INKLING_CONVRES=1)
+omarchy_shader(qmm_vec_q4_word_subgroup_bf16_b1_hc_inject_epi shaders/qmm_vec.comp -DUSE_BF16=1 -DUSE_SUBGROUP=1 -DQMM_VEC_Q4_WORD=1 -DROWS_PER_SLOT=2 -DSLOTS_PER_GROUP=4 -DQMM_WORD_BATCH1=1 -DQMM_VEC_HC_INJECT=1)
+omarchy_shader(qmm_vec_q4_word_subgroup_bf16_r2s4w2_fast_b1_hc_inject_epi shaders/qmm_vec.comp -DUSE_BF16=1 -DUSE_SUBGROUP=1 -DQMM_VEC_Q4_WORD=1 -DROWS_PER_SLOT=2 -DSLOTS_PER_GROUP=4 -DQMM_W2=1 -DQMM_W2_UPFRONT=1 -DQMM_FAST_ONLY=1 -DQMM_WORD_BATCH1=1 -DQMM_VEC_HC_INJECT=1)
 omarchy_shader(qmm_vec_q4_word_subgroup_bf16_r2s32w2 shaders/qmm_vec.comp -DUSE_BF16=1 -DUSE_SUBGROUP=1 -DQMM_VEC_Q4_WORD=1 -DROWS_PER_SLOT=2 -DSLOTS_PER_GROUP=32 -DQMM_W2=1 -DQMM_W2_UPFRONT=1)
 omarchy_shader(qmm_vec_q4_word_subgroup_bf16_r2s32w2_fast shaders/qmm_vec.comp -DUSE_BF16=1 -DUSE_SUBGROUP=1 -DQMM_VEC_Q4_WORD=1 -DROWS_PER_SLOT=2 -DSLOTS_PER_GROUP=32 -DQMM_W2=1 -DQMM_W2_UPFRONT=1 -DQMM_FAST_ONLY=1)
 omarchy_shader(qmm_vec_q4_word_subgroup_bf16_r2s32w2_fast_b1 shaders/qmm_vec.comp -DUSE_BF16=1 -DUSE_SUBGROUP=1 -DQMM_VEC_Q4_WORD=1 -DROWS_PER_SLOT=2 -DSLOTS_PER_GROUP=32 -DQMM_W2=1 -DQMM_W2_UPFRONT=1 -DQMM_FAST_ONLY=1 -DQMM_WORD_BATCH1=1)
@@ -896,6 +898,9 @@ omarchy_shader(sdpa_decode_onedisp_bf16_hd128 shaders/sdpa_decode_onedisp.comp)
 omarchy_shader(sdpa_decode_split_p1_hd256_g1 shaders/sdpa_decode_split_p1.comp -DSPLIT_R=1 -DHD=256)
 omarchy_shader(sdpa_decode_split_p1_hd256_g2 shaders/sdpa_decode_split_p1.comp -DSPLIT_R=2 -DHD=256)
 omarchy_shader(sdpa_decode_split_p1_hd256_g4 shaders/sdpa_decode_split_p1.comp -DSPLIT_R=4 -DHD=256)
+omarchy_shader(sdpa_decode_split_p1_hd256_g8_by4 shaders/sdpa_decode_split_p1.comp -DSPLIT_R=4 -DSPLIT_SHARE=2 -DHD=256)
+omarchy_shader(sdpa_decode_split_p1_hd256_g8_by2 shaders/sdpa_decode_split_p1.comp -DSPLIT_R=2 -DSPLIT_SHARE=4 -DHD=256)
+omarchy_shader(sdpa_decode_split_p1_hd256_g8_by1 shaders/sdpa_decode_split_p1.comp -DSPLIT_R=1 -DSPLIT_SHARE=8 -DHD=256)
 omarchy_shader(sdpa_decode_split_p1_hd256_g4_qrope shaders/sdpa_decode_split_p1.comp -DSPLIT_R=4 -DHD=256 -DSDPA_QROPE=1)
 omarchy_shader(sdpa_decode_split_p1_hd256_g4_qrope_apple shaders/sdpa_decode_split_p1.comp -DSPLIT_R=4 -DHD=256 -DSDPA_QROPE=1 -DAPPLE_REDUCTION=1)
 omarchy_shader(sdpa_decode_split_p1_hd256_g8 shaders/sdpa_decode_split_p1.comp -DSPLIT_R=8 -DHD=256)
@@ -1017,6 +1022,27 @@ omarchy_shader(gated_delta_prefill_bf16 shaders/gated_delta_prefill.comp)
 omarchy_shader(gated_delta_prefill_legacy_bf16 shaders/gated_delta_prefill.comp -DLEGACY_PRODUCTS=1)
 omarchy_shader(gated_delta_product_bf16 shaders/gated_delta_prefill.comp -DPRODUCT=1)
 omarchy_shader(gated_delta_product_k64_bf16 shaders/gated_delta_prefill.comp -DPRODUCT=1 -DDK=64u)
+# Lean-4-certified 3-stage decoupled parallel Schur-Euler WY Gated
+# DeltaProduct (R = 3) cooperative-matrix prefill (C = 8, M = 24 = 3x8,
+# proofs/SchurEulerWy.lean). MLX_OMARCHY_GDP_EULER_WY=1/0 selects/disables.
+omarchy_shader(
+    gated_delta_product_wy_prep_bf16
+    shaders/gated_delta_product_wy.comp -DDK=128u -DWY_STAGE=1)
+omarchy_shader(
+    gated_delta_product_wy_scan_bf16
+    shaders/gated_delta_product_wy.comp -DDK=128u -DWY_STAGE=2)
+omarchy_shader(
+    gated_delta_product_wy_out_bf16
+    shaders/gated_delta_product_wy.comp -DDK=128u -DWY_STAGE=3)
+omarchy_shader(
+    gated_delta_product_wy_prep_k64_bf16
+    shaders/gated_delta_product_wy.comp -DDK=64u -DWY_STAGE=1)
+omarchy_shader(
+    gated_delta_product_wy_scan_k64_bf16
+    shaders/gated_delta_product_wy.comp -DDK=64u -DWY_STAGE=2)
+omarchy_shader(
+    gated_delta_product_wy_out_k64_bf16
+    shaders/gated_delta_product_wy.comp -DDK=64u -DWY_STAGE=3)
 omarchy_shader(gated_delta_prefill_coopmat_bf16 shaders/gated_delta_prefill_coopmat.comp)
 omarchy_shader(
     gated_delta_prefill_coopmat_batch_bf16

@@ -195,7 +195,7 @@ def _pack_quantized(q: mx.array, scales: mx.array, biases: mx.array) -> mx.array
 def _packed_sizes(shape: tuple, dtype: mx.Dtype, fmt: Format) -> tuple[int, int, int]:
     b, h, t, d = shape
     assert d % fmt.group_size == 0, f"head_dim {d} not divisible by group {fmt.group_size}"
-    elem = mx.array(0, dtype=dtype).itemsize  # scales/biases carry the input dtype
+    elem = dtype.size  # scales/biases carry the input dtype
     sc_b = b * h * t * (d // fmt.group_size) * elem
     q_b = b * h * t * (d * fmt.bits) // 8
     return q_b, sc_b, sc_b
@@ -220,7 +220,8 @@ class AllotropeCache:
         self._pending: dict[tuple[int, str], mx.array] = {}
 
     def n_tokens(self, layer: int) -> int:
-        n = sum(p.n_tokens for p in self.vpt.pages(layer, "k"))
+        # update only stores full blocks; partial blocks stay in _pending.
+        n = len(self.vpt.pages(layer, "k")) * self.tokens_per_block
         pend = self._pending.get((layer, "k"))
         return n + (0 if pend is None else int(pend.shape[2]))
 
