@@ -447,6 +447,8 @@ class PatchFetchTests(unittest.TestCase):
             # apply script) live in patches/mlx-lm-0.32/ and not in the flat directory.
             only_032 = {
                 "mlx-lm-server-skip-logprob-read.patch",
+                "mlx-lm-batch-decode-history.patch",
+                "mlx-lm-server-cache-sampler.patch",
                 "mlx-lm-server-consumer-detokenize.patch",
                 "mlx-lm-kvarn-kv.patch",
                 "mlx-lm-afmoe-eq4-topk.patch",
@@ -458,6 +460,7 @@ class PatchFetchTests(unittest.TestCase):
                 "mlx-lm-sealkv-prokv.patch",
                 "mlx-lm-batch-kv-compress.patch",
                 "mlx-lm-server-kv-pressure.patch",
+                "mlx-lm-gdn-lazy-gates.patch",
             }
             self.assertEqual(needed - fetched - only_032, set())
             # The 0.32 series directory ships beside the flat one (issue #217):
