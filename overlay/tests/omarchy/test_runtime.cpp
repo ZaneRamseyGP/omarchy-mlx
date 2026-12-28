@@ -59,6 +59,7 @@
 #include "mlx/backend/omarchy/vulkan.h"
 #include "mlx/device.h"
 #include "mlx/export.h"
+#include "mlx/memory.h"
 #include "mlx/ops.h"
 #include "mlx/scheduler.h"
 #include "mlx/stream.h"
@@ -1528,6 +1529,46 @@ TEST_CASE("memory and wired limits drive cache release, never fake failures") {
   CHECK(alloc.get_active_memory() == before);
 }
 
+TEST_CASE("memory-pool counters track reuse hits, misses, and reset") {
+  if (!gpu::is_available()) {
+    skip("no qualifying Vulkan device.");
+    return;
+  }
+  auto& alloc = omarchy::allocator();
+  const bool previous_tracking = set_memory_pool_tracking(true);
+  reset_memory_pool_stats();
+  alloc.clear_cache();
+
+  auto* first = static_cast<omarchy::VulkanBuffer*>(
+      alloc.malloc(4096).ptr());
+  REQUIRE(first != nullptr);
+  alloc.free(allocator::Buffer{first});
+  auto* second = static_cast<omarchy::VulkanBuffer*>(
+      alloc.malloc(4096).ptr());
+  REQUIRE(second != nullptr);
+  alloc.free(allocator::Buffer{second});
+
+  const MemoryPoolStats stats = get_memory_pool_stats();
+  CHECK(stats.enabled);
+  CHECK(stats.misses >= 1);
+  CHECK(stats.strict_hits + stats.wide_hits >= 1);
+  CHECK(stats.strict_hits + stats.wide_hits + stats.misses >= 2);
+  CHECK(stats.driver_allocations >= 1);
+
+  reset_memory_pool_stats();
+  const MemoryPoolStats cleared = get_memory_pool_stats();
+  CHECK(cleared.enabled);
+  CHECK(cleared.strict_hits == 0);
+  CHECK(cleared.wide_hits == 0);
+  CHECK(cleared.misses == 0);
+  CHECK(cleared.driver_allocations == 0);
+  CHECK(cleared.releases == 0);
+  CHECK(cleared.released_bytes == 0);
+
+  CHECK(set_memory_pool_tracking(previous_tracking) == true);
+  alloc.clear_cache();
+}
+
 TEST_CASE("get/set cache_limit round-trips and exposes the default") {
   if (!gpu::is_available()) {
     skip("no qualifying Vulkan device.");
@@ -2183,6 +2224,50 @@ TEST_CASE("re-recorded buffers stay quarantined until completion") {
                     [](uint32_t word) { return word == kPattern; }));
   alloc.free(replacement);
   alloc.free(dst);
+}
+
+TEST_CASE("dispatch budget rollover tracks writes in the new batch") {
+  if (!gpu::is_available()) {
+    skip("no qualifying Vulkan device.");
+    return;
+  }
+  auto& encoder = omarchy::get_command_encoder(new_stream(Device::gpu));
+  array first(0.0f);
+  array second(0.0f);
+  auto fill = [&](array& dst, float value) {
+    auto* owner = static_cast<omarchy::VulkanBuffer*>(dst.buffer().ptr());
+    const std::array bindings{
+        omarchy::ComputeBinding{owner->buffer, 0, sizeof(float), owner}};
+    omarchy::ComputeParams params;
+    params.count = 1;
+    params.output_size = 1;
+    params.alpha = value;
+    encoder.dispatch_compute(omarchy::ComputeKernel::FillF32, bindings, params, 1);
+    return owner->buffer;
+  };
+
+  auto& budget = omarchy::batch_work_budget_test_override();
+  struct RestoreBudget {
+    long long previous;
+    ~RestoreBudget() {
+      omarchy::batch_work_budget_test_override().store(previous);
+    }
+  } restore{budget.exchange(1)};
+  auto& submits = omarchy::trace::counters().vk_submissions;
+  const auto before = submits.load();
+  const auto first_buffer = fill(first, 3.0f);
+  CHECK(encoder.pending_write_touches(first_buffer));
+  const auto second_buffer = fill(second, 7.0f);
+  CHECK_EQ(submits.load() - before, 1);
+  CHECK_FALSE(encoder.pending_write_touches(first_buffer));
+  CHECK(encoder.pending_write_touches(second_buffer));
+
+  encoder.commit();
+  encoder.synchronize();
+  CHECK_EQ(submits.load() - before, 2);
+  CHECK_FALSE(encoder.pending_write_touches(second_buffer));
+  CHECK_EQ(first.item<float>(), 3.0f);
+  CHECK_EQ(second.item<float>(), 7.0f);
 }
 
 TEST_CASE("dispatch bindings stamp their owners against the open batch") {

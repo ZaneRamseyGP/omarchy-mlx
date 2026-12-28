@@ -17,6 +17,8 @@ namespace mlx::core::omarchy {
 
 inline constexpr uint32_t kComputeThreadsPerGroup = 256;
 inline constexpr uint32_t kMaxComputeGroupCountX = 65535;
+// Spec-minimum maxComputeWorkGroupCount[1]: same value as X, a different axis.
+inline constexpr uint32_t kMaxComputeGroupCountY = 65535;
 // Spec-minimum maxComputeWorkGroupCount[2]: same value as X, a different axis.
 inline constexpr uint32_t kMaxComputeGroupCountZ = 65535;
 inline constexpr uint32_t kFloatPowerOperation = 37;
@@ -3358,6 +3360,57 @@ enum class ComputeKernel : uint16_t {
   // Fused post-norm + residual add + pre-norm
   // (rms_norm_sandwich.comp; fast::RMSNormSandwich).
   RmsNormSandwichBF16,
+  // Tiled SDPA backward and its sliding window (upstream #5214): the tile
+  // accumulate and the training forward's window mask. Appended before Count
+  // so kernel ids stay stable.
+  SdpaVjpAccumF32,
+  SdpaVjpWindowMaskF32,
+  // Hypot (elementwise.comp -DHYPOT_ONLY).
+  ElementwiseHypotF32,
+  ElementwiseHypotF16,
+  ElementwiseHypotBF16,
+  // PLAIN_KV twins of the KV_HEADS=1 Q_CHUNK=8 causal flash kernels
+  // (shaders/sdpa_prefill_flash_causal_coopmat.comp): K and V read with plain
+  // indexing, bit-identical. Appended before Count so kernel ids stay stable.
+  SdpaCausalFlashCoopmatBF16Qchunk8PlainKv,
+  SdpaCausalFlashCoopmatBF16Qchunk8TailPlainKv,
+  SdpaCausalFlashCoopmatBF16Qchunk8RsPlainKv,
+  SdpaCausalFlashCoopmatBF16Qchunk8RsTailPlainKv,
+  // norm_add_norm.comp: RMSNorm + residual add (+ next RMSNorm) in one dispatch.
+  NormAddBF16,
+  NormAddNormBF16,
+  // WB #386: eight-agent 8x8 cooperative prefix, private tail, split merge.
+  SdpaDecodeSharedPrefix,
+  SdpaDecodePrivateTailHd64R4,
+  SdpaDecodePrivateTailHd128R3,
+  SdpaDecodePrivateTailHd128R4,
+  SdpaDecodeSharedMergeHd64,
+  ScanRowsInterleavedI32,
+  ScanRowsInterleavedU32,
+  // Split-K pass 1 at head width 256 for 8 query heads per key-value head
+  // with 4, 2 or 1 of them a workgroup (sdpa_decode_split_p1.comp
+  // -DSPLIT_SHARE), bit-identical to SdpaDecodeSplitP1R8BF16Hd256. Appended
+  // before Count so earlier ComputeKernel ids stay stable.
+  SdpaDecodeSplitP1R8By4BF16Hd256,
+  SdpaDecodeSplitP1R8By2BF16Hd256,
+  SdpaDecodeSplitP1R8By1BF16Hd256,
+  // qmm_vec.comp -DQMM_VEC_HC_INJECT: the one-row Q4 g64 bf16 projection
+  // with fast::HcInject as a per-column epilogue, on the plain 2x4 column
+  // (the G17C pick) and on the R2S4W2 fast batch-1 column. 0-ULP to the
+  // projection + HcInjectBF16. Appended before Count so kernel ids stay
+  // stable.
+  QmmVecQ4WordSubgroupBF16B1HcInjectEpi,
+  QmmVecQ4WordSubgroupBF16R2S4W2FastB1HcInjectEpi,
+  // Lean-4-certified 3-stage decoupled parallel Schur-Euler WY Gated
+  // DeltaProduct (R = 3) cooperative-matrix prefill (C = 8, M = 24 = 3x8,
+  // shaders/gated_delta_product_wy.comp, proofs/SchurEulerWy.lean).
+  // Appended before Count so earlier ComputeKernel ids stay stable.
+  GatedDeltaProductWyPrepBF16,
+  GatedDeltaProductWyScanBF16,
+  GatedDeltaProductWyOutBF16,
+  GatedDeltaProductWyPrepK64BF16,
+  GatedDeltaProductWyScanK64BF16,
+  GatedDeltaProductWyOutK64BF16,
   // QMM_NIB_OR twins of the fast SwiGLU tiles and the R2S32 vocabulary head
   // (qmm_nib_or_twin): one or per half-word instead of one integer add per
   // nibble. Same geometry and float operations, bit-identical. Append-only.
