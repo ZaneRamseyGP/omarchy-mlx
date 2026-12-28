@@ -17,6 +17,8 @@ namespace mlx::core::omarchy {
 
 inline constexpr uint32_t kComputeThreadsPerGroup = 256;
 inline constexpr uint32_t kMaxComputeGroupCountX = 65535;
+// Spec-minimum maxComputeWorkGroupCount[1]: same value as X, a different axis.
+inline constexpr uint32_t kMaxComputeGroupCountY = 65535;
 // Spec-minimum maxComputeWorkGroupCount[2]: same value as X, a different axis.
 inline constexpr uint32_t kMaxComputeGroupCountZ = 65535;
 inline constexpr uint32_t kFloatPowerOperation = 37;
@@ -3374,6 +3376,41 @@ enum class ComputeKernel : uint16_t {
   SdpaCausalFlashCoopmatBF16Qchunk8TailPlainKv,
   SdpaCausalFlashCoopmatBF16Qchunk8RsPlainKv,
   SdpaCausalFlashCoopmatBF16Qchunk8RsTailPlainKv,
+  // norm_add_norm.comp: RMSNorm + residual add (+ next RMSNorm) in one dispatch.
+  NormAddBF16,
+  NormAddNormBF16,
+  // WB #386: eight-agent 8x8 cooperative prefix, private tail, split merge.
+  SdpaDecodeSharedPrefix,
+  SdpaDecodePrivateTailHd64R4,
+  SdpaDecodePrivateTailHd128R3,
+  SdpaDecodePrivateTailHd128R4,
+  SdpaDecodeSharedMergeHd64,
+  ScanRowsInterleavedI32,
+  ScanRowsInterleavedU32,
+  // Split-K pass 1 at head width 256 for 8 query heads per key-value head
+  // with 4, 2 or 1 of them a workgroup (sdpa_decode_split_p1.comp
+  // -DSPLIT_SHARE), bit-identical to SdpaDecodeSplitP1R8BF16Hd256. Appended
+  // before Count so earlier ComputeKernel ids stay stable.
+  SdpaDecodeSplitP1R8By4BF16Hd256,
+  SdpaDecodeSplitP1R8By2BF16Hd256,
+  SdpaDecodeSplitP1R8By1BF16Hd256,
+  // qmm_vec.comp -DQMM_VEC_HC_INJECT: the one-row Q4 g64 bf16 projection
+  // with fast::HcInject as a per-column epilogue, on the plain 2x4 column
+  // (the G17C pick) and on the R2S4W2 fast batch-1 column. 0-ULP to the
+  // projection + HcInjectBF16. Appended before Count so kernel ids stay
+  // stable.
+  QmmVecQ4WordSubgroupBF16B1HcInjectEpi,
+  QmmVecQ4WordSubgroupBF16R2S4W2FastB1HcInjectEpi,
+  // Lean-4-certified 3-stage decoupled parallel Schur-Euler WY Gated
+  // DeltaProduct (R = 3) cooperative-matrix prefill (C = 8, M = 24 = 3x8,
+  // shaders/gated_delta_product_wy.comp, proofs/SchurEulerWy.lean).
+  // Appended before Count so earlier ComputeKernel ids stay stable.
+  GatedDeltaProductWyPrepBF16,
+  GatedDeltaProductWyScanBF16,
+  GatedDeltaProductWyOutBF16,
+  GatedDeltaProductWyPrepK64BF16,
+  GatedDeltaProductWyScanK64BF16,
+  GatedDeltaProductWyOutK64BF16,
   // Head select for float32 ArgPartition, kth < 512, rows of 8193 to 2^20
   // (shaders/argpartition_head.comp, MLX_OMARCHY_ARGPARTITION_HEAD=1): the
   // first kth + 1 indices of the stable argsort, in 4 dispatches where the wide

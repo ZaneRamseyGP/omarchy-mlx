@@ -22,17 +22,19 @@ ModelProvider so:
   PEFT scaling is lora_alpha / r, or lora_alpha / sqrt(r) with use_rslora, and
   rank_pattern / alpha_pattern apply per module. A PEFT option or tensor that
   this path cannot reproduce is an error, never a partly applied adapter.
-- An adapter saved again to the same path is read again on its next request,
-  and does not share prompt-cache entries with the old weights. If the new
-  files are broken or gone, the request is an error. PEFT writes the weights
+- An adapter saved again to the same path, or a symlink in the path that points
+  somewhere new, is read again on its next request, and does not share
+  prompt-cache entries with the old weights. If the new files are broken or
+  gone, the request is an error. PEFT writes the weights
   before the config, so a load that finds new weights next to an older config
-  waits up to 3 s for the config, and then loads what is there. Renaming a
-  finished directory into place needs no wait.
+  waits up to 3 s for the config. A stable pair loads after that wait;
+  files still changing are refused. Renaming a finished directory into place
+  needs no wait.
 - Full fine-tune adapters (fine_tune_type == "full") fall back to _load().
 - Invalid/missing adapters fail atomically without mutating the active model.
 - Kill switch: MLX_OMARCHY_INPLACE_ADAPTER_SWITCH=0 restores upstream reload.
 
-Supports both the mlx-lm 0.31.3 and 0.32.x server.py shapes.
+Supports the mlx-lm 0.31.3 and 0.32.0 server.py shapes.
 Idempotent; upgrades earlier versions of this patch in place; refuses
 unrecognized content. Usage: patch <venv>
 """
@@ -50,6 +52,13 @@ PREVIOUS_BLOCKS_SHA256 = (
     "d386e1a3642dd1328ea787fce25b2980ad30feb0baf41d59fb777b2dfed44295",
     # PEFT adapters; resident adapters keyed on their path alone
     "8b1c3c955da0992d56028b436add54b5ac67c5d41ed7dd0c67683ecd25c8f0d1",
+    # an open batch checks the files its adapter was loaded from, not the request's path
+    "9df653d6d9728549ea94a4f93a7b89f541d3d412694811878eb757bd277c356b",
+    # request-path batch keys, but the config wait has no per-request deadline
+    "32592fb23774739715b4aa9792b50696af546d8f3b876ef6b9f1ed6633ad251e",
+    # bounded config wait, before full reloads checked their version;
+    # before rejecting empty weights and nonboolean PEFT mode flags.
+    "8b5ccb9b5b476c1e743d3c3d45db3e6bdd3aed93f7dbda90a386efb81e5ba59a",
 )
 
 HELPER_BLOCK = '''import math as _math_adapter_switch
@@ -74,7 +83,13 @@ def _normalize_adapter_key(adapter_path: Optional[str]) -> Optional[str]:
     text = str(adapter_path).strip()
     if not text:
         return None
-    return _os_adapter_switch.path.realpath(_os_adapter_switch.path.expanduser(text))
+    text = _os_adapter_switch.path.expanduser(text)
+    try:
+        return _os_adapter_switch.path.realpath(text)
+    except OSError:
+        # A relative path after the working directory was deleted. The batch check has
+        # no handler for errors, so leave it to load() to report the missing adapter.
+        return text
 
 
 def _adapter_version(adapter_key: str) -> Tuple[Any, ...]:
@@ -105,23 +120,29 @@ def _settled_adapter_version(adapter_key: str) -> Tuple[Any, ...]:
     save_pretrained writes the weights, then the config. In between, the new
     weights sit next to the old config, and nothing changes while they load. A copy
     can leave the weights newer for good, so only new weights are worth a wait.
-    The version returned is the one that was checked: a save that starts later
-    changes it, and the load then fails.
+    The deadline is per request, not per version: a writer replacing the weights
+    repeatedly must not keep the generation worker waiting. The version returned
+    is the one that was checked: a save that starts later changes it, and the
+    load then fails.
     """
+    deadline = time.monotonic() + _PEFT_CONFIG_WAIT_S
+    initial = version = _adapter_version(adapter_key)
     while True:
-        version = _adapter_version(adapter_key)
         config, weights = version[:2]
         if config is None or weights is None or config[2] >= weights[2]:
             return version
         # A file server's clock, or rounding, can put a new file slightly ahead.
         if abs(time.time() - weights[2] / 1e9) >= _PEFT_CONFIG_WAIT_S:
             return version
-        time.sleep(0.005)
-
-
-def _adapter_files_changed(model_key: Tuple[Any, ...]) -> bool:
-    """True if the adapter that model_key was loaded with is not the one on disk now."""
-    return len(model_key) == 4 and _adapter_version(model_key[1]) != model_key[3]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            if version != initial:
+                raise RuntimeError(
+                    f"Adapter at {adapter_key} changed while waiting for its config; retry the request"
+                )
+            return version
+        time.sleep(min(0.005, remaining))
+        version = _adapter_version(adapter_key)
 
 
 def _peek_adapter_fine_tune_type(adapter_key: str) -> str:
@@ -247,7 +268,15 @@ def _peft_pattern_value(pattern: Optional[Dict[str, Any]], path: str, default):
     # Same rule as peft.utils.other.get_pattern_key: first key that matches the
     # whole path or a dotted suffix of it, as a regular expression.
     for key, value in (pattern or {}).items():
-        if _re_adapter_switch.match(rf"(.*\\.)?({key})$", path):
+        try:
+            matched = (
+                _re_adapter_switch.match(rf"(.*\\.)?({key})$", path) is not None
+            )
+        except _re_adapter_switch.error:
+            raise ValueError(
+                f"PEFT pattern option key {key!r} is not a valid regex"
+            ) from None
+        if matched:
             return value
     return default
 
@@ -261,6 +290,9 @@ def _peft_lora_modules(
         raise ValueError(
             f"PEFT adapter at {adapter_dir} has peft_type {peft_type!r}; only LORA is supported"
         )
+    for option in ("use_dora", "use_rslora"):
+        if not isinstance(config.get(option, False), bool):
+            raise ValueError(f"PEFT adapter at {adapter_dir}: {option} must be a boolean")
     unsupported = [name for name in _PEFT_UNSUPPORTED_OPTIONS if config.get(name)]
     if (config.get("bias") or "none") != "none":
         unsupported.append(f"bias={config['bias']}")
@@ -271,6 +303,11 @@ def _peft_lora_modules(
         raise ValueError(
             f"PEFT adapter at {adapter_dir} uses unsupported options: {', '.join(unsupported)}"
         )
+    for opt in ("rank_pattern", "alpha_pattern"):
+        if config.get(opt) is not None and not isinstance(config[opt], dict):
+            raise ValueError(
+                f"PEFT adapter at {adapter_dir} has a non-object {opt} option"
+            )
 
     tensors: Dict[str, Dict[str, Any]] = {}
     for key, value in weights.items():
@@ -591,7 +628,9 @@ class _OmarchyAdapterRegistry:
 
                 adapter_modules[full_path] = lora_mod
 
-            if weights and matched_keys == 0:
+            if not weights:
+                raise ValueError(f"Adapter weights file is empty: {weights_file}")
+            if matched_keys == 0:
                 raise ValueError(
                     f"Adapter weights at {weights_file} matched no target layers on the loaded model"
                 )
@@ -697,7 +736,8 @@ LOAD_032_OLD = '''    def load(self, model_path, adapter_path=None, draft_model_
         return self.model, self.tokenizer
 '''
 
-LOAD_NEW = '''    def load(self, model_path, adapter_path=None, draft_model_path=None):
+LOAD_NEW = '''    def request_key(self, model_path, adapter_path=None, draft_model_path=None):
+        """The model_key that serves this request, from the adapter files on disk now."""
         raw_model_path = model_path
         model_path = self._model_map.get(model_path, model_path)
         if adapter_path is None:
@@ -707,24 +747,25 @@ LOAD_NEW = '''    def load(self, model_path, adapter_path=None, draft_model_path
         draft_model_path = self._draft_model_map.get(draft_model_path, draft_model_path)
 
         if not _INPLACE_ADAPTER_SWITCH:
-            adapter_path = adapter_path or None
-            model_key = (model_path, adapter_path, draft_model_path)
-            if self.model_key != model_key:
-                self._load(*model_key)
-                self._base_load_count += 1
-            return self.model, self.tokenizer
-
+            return (model_path, adapter_path or None, draft_model_path)
         adapter_key = _normalize_adapter_key(adapter_path)
-        model_key = (model_path, adapter_key, draft_model_path)
-        version = None
-        if adapter_key is not None:
-            # The server keys its prompt cache on model_key, so the version keeps
-            # KV computed with an adapter's old weights away from its new ones.
-            version = _adapter_version(adapter_key)
-            model_key += (version,)
+        if adapter_key is None:
+            return (model_path, None, draft_model_path)
+        # The server keys its prompt cache on model_key, so the version keeps KV
+        # computed with an adapter's old weights away from its new ones.
+        return (model_path, adapter_key, draft_model_path, _adapter_version(adapter_key))
+
+    def load(self, model_path, adapter_path=None, draft_model_path=None):
+        model_key = self.request_key(model_path, adapter_path, draft_model_path)
         if self.model_key == model_key:
             return self.model, self.tokenizer
+        if not _INPLACE_ADAPTER_SWITCH:
+            self._load(*model_key)
+            self._base_load_count += 1
+            return self.model, self.tokenizer
 
+        model_path, adapter_key, draft_model_path = model_key[:3]
+        version = None if adapter_key is None else model_key[3]
         if self.is_distributed and (
             adapter_key is not None or draft_model_path is not None
         ):
@@ -740,6 +781,11 @@ LOAD_NEW = '''    def load(self, model_path, adapter_path=None, draft_model_path
             model_key = (model_path, adapter_key, draft_model_path, version)
             if _peek_adapter_fine_tune_type(adapter_key) == "full":
                 self._load(model_path, adapter_key, draft_model_path)
+                if _adapter_version(adapter_key) != version:
+                    self.model_key = None
+                    raise RuntimeError(
+                        f"Adapter at {adapter_key} changed while it was loading; retry the request"
+                    )
                 self.model_key = model_key
                 self._base_load_count += 1
                 return self.model, self.tokenizer
@@ -769,7 +815,8 @@ LOAD_NEW = '''    def load(self, model_path, adapter_path=None, draft_model_path
 
 
 # The server answers consecutive requests for one adapter from an open batch and
-# does not call load() again. A changed adapter closes the batch first.
+# does not call load() again. The batch matches on the adapter path as the client
+# wrote it, so a request whose path leads to other files now closes the batch first.
 BATCH_OLD = '''                    batch_generator is not None
                     and current_model == args.model
                     and self._is_batchable(args)
@@ -777,15 +824,26 @@ BATCH_OLD = '''                    batch_generator is not None
 
 BATCH_NEW = '''                    batch_generator is not None
                     and current_model == args.model
-                    and not _adapter_files_changed(current_model_key)
+                    and current_model_key == self.model_provider.request_key(
+                        args.model.model, args.model.adapter, args.model.draft
+                    )
                     and self._is_batchable(args)
 '''
 
+# The same condition as each earlier version of this patch left it.
+PREVIOUS_BATCHES = (
+    BATCH_NEW,
+    BATCH_OLD,
+    BATCH_OLD.replace(
+        "== args.model\n",
+        "== args.model\n                    and not _adapter_files_changed(current_model_key)\n",
+    ),
+)
 
-# First and last lines of the installed blocks, the same in every version of the
-# patch except that the first one had no math import.
+# First and last lines of the installed blocks. The first version of the patch had
+# no math import, and versions before request_key start at load.
 HELPER_STARTS = ("import math as _math_adapter_switch\n", "import os as _os_adapter_switch\n")
-LOAD_STARTS = (LOAD_NEW[: LOAD_NEW.index("\n") + 1],)
+LOAD_STARTS = tuple(block[: block.index("\n") + 1] for block in (LOAD_NEW, LOAD_031_OLD))
 LOAD_END = LOAD_NEW[LOAD_NEW.index("            self._last_adapter_switch_ms,\n") :]
 
 
@@ -805,11 +863,12 @@ def patch_text(text: str, path: str = "<memory>") -> tuple[str, str]:
             helper = _installed_block(text, HELPER_STARTS, CLASS_ANCHOR)
             load = _installed_block(text, LOAD_STARTS, LOAD_END)
             digest = hashlib.sha256((helper + load).encode("utf-8")).hexdigest()
-            if digest in PREVIOUS_BLOCKS_SHA256 and text.count(BATCH_OLD) == 1:
+            batch = next((b for b in PREVIOUS_BATCHES if text.count(b) == 1), None)
+            if digest in PREVIOUS_BLOCKS_SHA256 and batch is not None:
                 upgraded = (
                     text.replace(helper, HELPER_BLOCK, 1)
                     .replace(load, LOAD_NEW, 1)
-                    .replace(BATCH_OLD, BATCH_NEW, 1)
+                    .replace(batch, BATCH_NEW, 1)
                 )
                 return upgraded, "upgraded"
         raise RuntimeError(
